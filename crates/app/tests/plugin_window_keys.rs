@@ -327,7 +327,11 @@ fn opened(
 #[ignore = "needs an X display; opens windows (scripts/ui-check.sh runs it)"]
 fn the_typing_keyboard_plays_while_a_plugin_window_has_the_keys() {
     let Ok((conn, screen)) = RustConnection::connect(None) else {
-        println!("plugin window keys: no X display, skipped");
+        test_plugins::skipped(
+            "the_typing_keyboard_plays_while_a_plugin_window_has_the_keys",
+            "x-display",
+            "no X display",
+        );
         return;
     };
     let root = conn.setup().roots[screen].root;
@@ -485,9 +489,10 @@ fn the_typing_keyboard_plays_while_the_plugins_own_window_has_the_focus() {
     let nested = match nested_x::NestedX::start() {
         Ok(nested) => nested,
         Err(why) => {
-            println!(
-                "plugin window keys: skipped the typed keys: {why}; keys are typed on a nested X \
-                 server only"
+            test_plugins::skipped(
+                "the_typing_keyboard_plays_while_the_plugins_own_window_has_the_focus",
+                "nested-x",
+                &format!("{why}; keys are typed on a nested X server only"),
             );
             return;
         }

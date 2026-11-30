@@ -110,7 +110,11 @@ fn captured_twice(module: &Path, fresh: ProcessorOwner, again: ProcessorOwner) -
 fn surge_xt_state_round_trips() {
     let binary = "Surge XT.vst3/Contents/x86_64-linux/Surge XT.so";
     let Some(surge) = test_plugins::fetched("surge/linux-x86_64-vst3", binary) else {
-        println!("skipped: Surge XT's VST3 is not fetched (scripts/fetch-surge.sh --vst3)");
+        test_plugins::skipped(
+            "surge_xt_state_round_trips",
+            "surge/linux-x86_64-vst3",
+            "Surge XT's VST3 is not fetched (scripts/fetch-surge.sh --vst3)",
+        );
         return;
     };
     if !in_temp_home("surge_xt_state_round_trips") {

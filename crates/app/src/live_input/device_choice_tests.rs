@@ -5,7 +5,7 @@ use super::*;
 use cpal::{DeviceDirection, DeviceId, HostId};
 
 /// What cpal 0.18.2's PipeWire host (the app's host while PipeWire runs) listed among the
-/// inputs on a desktop machine on 2026-11-23, in its order: the name it gives each (the node's
+/// inputs on one desktop machine, in its order: the name it gives each (the node's
 /// description), the node's name (its id) and the direction it says the node has. Captured with
 /// a probe printing `HostInput::of` for each device `input_devices()` gave. `pw-dump` named the
 /// same nodes: the `alsa_output…` ones are `Audio/Sink` (cpal lists a sink as playing and

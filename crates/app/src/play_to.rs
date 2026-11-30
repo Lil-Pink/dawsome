@@ -16,6 +16,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use dawsome_engine::dsp::loudness::Loudness;
 use dawsome_engine::plan::PlayMode;
 use dawsome_engine::processor::{ProcessorHost, Registry};
 use dawsome_engine::project::{Channel, ChannelId, PatternId, Project};
@@ -289,6 +290,7 @@ pub fn run_with(
         &render,
         &mut |_, _| true,
         &options,
+        None,
     )?;
     if let Some(target) = &request.save_to {
         let json = project_file::json_for(&rendered.project, &samples_dir, target)?;
@@ -433,19 +435,22 @@ pub fn render_document(
         cache_dir,
         ..RenderOptions::default()
     };
-    render_session(project, samples_dir, render, progress, &options)
+    render_session(project, samples_dir, render, progress, &options, None)
 }
 
 /// Renders `project` (sample paths relative to `samples_dir`) as `render` asks, calling
 /// `progress(done, total)` in frames as it goes, as `options` say: what the export (on its
 /// worker) and `--play-to` run. Its outcome is not finished when `progress` asked to stop; the
-/// partial file is then removed.
+/// partial file is then removed. With `loudness`, the frames are measured as
+/// [`dawsome_media::render`] measures them (before the file rounds them, changing none), on
+/// whichever thread renders.
 pub fn render_session(
     project: Project,
     samples_dir: PathBuf,
     render: &Render,
     progress: &mut dyn FnMut(u64, u64) -> bool,
     options: &RenderOptions,
+    mut loudness: Option<&mut Loudness>,
 ) -> Result<RenderOutcome, PlayToError> {
     let (document, plugins) = (options.document, options.plugins);
     let samples = dawsome_media::input_files(&project, &samples_dir);
@@ -598,11 +603,16 @@ pub fn render_session(
     // and Cancel act on exact blocks.
     let (finished, sink) = match &mut pump {
         Some(pump) => {
+            // The render thread takes the loudness and hands it back, measured.
+            let taken = loudness
+                .as_deref_mut()
+                .map(|loudness| std::mem::replace(loudness, Loudness::new(sample_rate)));
             let rendered = dawsome_media::render_on_thread(
                 player,
                 frames,
                 BLOCK_FRAMES,
                 sink,
+                taken,
                 &mut drain,
                 &mut || report(pump),
                 &mut |done| progress(done, frames),
@@ -612,11 +622,19 @@ pub fn render_session(
             // host.
             drop(rendered.player);
             report(pump);
+            if let (Some(loudness), Some(measured)) = (loudness, rendered.loudness) {
+                *loudness = measured;
+            }
             (rendered.result, rendered.sink)
         }
         None => {
-            let finished =
-                dawsome_media::render(&mut player, frames, BLOCK_FRAMES, &mut sink, &mut |done| {
+            let finished = dawsome_media::render(
+                &mut player,
+                frames,
+                BLOCK_FRAMES,
+                &mut sink,
+                loudness,
+                &mut |done| {
                     drain();
                     if let Some(reader) = &mut midi_out {
                         reader.read_into(&mut sent);
@@ -634,7 +652,8 @@ pub fn render_session(
                         }
                     }
                     progress(done, frames)
-                });
+                },
+            );
             if midi_out.is_some() {
                 // A logged render ends as playback does: Stop, taken by one more call, ends the
                 // notes still sounding on their MIDI outs, on the render's last frame.
@@ -700,6 +719,46 @@ pub fn render_session(
         project,
         failures,
     })
+}
+
+/// Plays `project` (sample paths relative to `samples_dir`, the sets inside `library`'s folders
+/// read as the window reads them, stretched clips kept in `cache_dir`) in `mode` for `bars`
+/// played bars as an export renders it, handing `each` the frames block by block, in order: what
+/// a scripted shot shows a measured song from, with no device and no file (`--show meters`,
+/// `--show export-report`). Native sounds alone: no plugin host is made, so a plugin plays as its
+/// silent stand-in.
+pub fn native_frames(
+    project: Project,
+    samples_dir: PathBuf,
+    (mode, bars): (PlayMode, u32),
+    library: Vec<PathBuf>,
+    cache_dir: Option<PathBuf>,
+    each: &mut dyn FnMut(&[[f32; 2]]),
+) -> Result<(), PlayToError> {
+    let playback = Playback::offline(None).stretching_into(cache_dir);
+    let (mut session, mut player) = Session::open_with_library(
+        project,
+        samples_dir,
+        mode,
+        Registry::native(),
+        playback,
+        library,
+    )?;
+    session.send(Control::Play)?;
+    let encoding = Encoding::Wav(BitDepth::Float32, Dither::Off);
+    let frames = dawsome_media::frames_for_bars(&player, bars, encoding)
+        .ok_or(PlayToError::TooLong { bars })?;
+    let mut block = vec![[0.0f32; 2]; BLOCK_FRAMES];
+    let mut done = 0;
+    while done < frames {
+        let len =
+            usize::try_from(frames - done).map_or(BLOCK_FRAMES, |left| left.min(BLOCK_FRAMES));
+        let out = &mut block[..len];
+        player.process(out);
+        each(out);
+        done += len as u64;
+    }
+    Ok(())
 }
 
 /// A recording being written as an offline render plays: the record tap drained into its file
@@ -1004,6 +1063,55 @@ mod tests {
             Err(PlayToError::MidiEvents { .. })
         ));
         fs::remove_dir_all(&dir).expect("removed");
+    }
+
+    // Measuring changes no byte of the file: F1's pattern for 4 bars rendered as dithered 24-bit
+    // WAV and as MP3, with and without a loudness, gives the same bytes each, and the loudness
+    // measured every frame the WAV holds.
+    #[test]
+    fn measuring_changes_no_byte_of_the_file() {
+        let dir =
+            std::env::temp_dir().join(format!("dawsome-play-to-measured-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("temp dir");
+        let opened =
+            project_file::open(&Path::new(FIXTURES).join("f1_four_on_floor.json")).expect("F1");
+        let rate = opened.project.sample_rate;
+        for (extension, encoding) in [
+            ("wav", Encoding::Wav(BitDepth::Int24, Dither::Tpdf)),
+            ("mp3", Encoding::Mp3),
+        ] {
+            let mut written = Vec::new();
+            let mut loudness = Loudness::new(rate);
+            for measured in [false, true] {
+                let render = Render {
+                    out: dir.join(format!("{measured}.{extension}")),
+                    bars: 4,
+                    mode: PlayMode::Pattern(PatternId(1)),
+                    encoding,
+                };
+                let outcome = render_session(
+                    opened.project.clone(),
+                    opened.samples_dir.clone(),
+                    &render,
+                    &mut |_, _| true,
+                    &RenderOptions::default(),
+                    measured.then_some(&mut loudness),
+                )
+                .expect("renders");
+                assert!(outcome.finished);
+                written.push(fs::read(&render.out).expect("written"));
+            }
+            assert!(
+                written[0] == written[1],
+                "{extension}: measuring changed the file"
+            );
+            if extension == "wav" {
+                let reader = hound::WavReader::open(dir.join("true.wav")).expect("a WAV");
+                assert_eq!(loudness.summary().frames, u64::from(reader.duration()));
+            }
+            assert!(loudness.summary().integrated_lufs.is_some(), "{extension}");
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     // An export's Cancel: the render stops at the next block and its partial file goes.

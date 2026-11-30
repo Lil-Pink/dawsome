@@ -1,6 +1,6 @@
 # Dawsome
 
-The reference for Dawsome 0.1.6: every panel, gesture and setting. The README is the short introduction.
+The reference for Dawsome 0.1.7: every panel, gesture and setting. The README is the short introduction.
 
 Dawsome is a pattern-based digital audio workstation for Linux and Windows. Program beats in the
 channel rack, write melodies in the piano roll, arrange patterns, audio and automation in the
@@ -118,10 +118,46 @@ Dawsome is not affiliated with Dawesome, the plugin maker, whose name sounds the
     marker crosses in two at the marker; with nothing selected it cuts the clip under the
     pointer where the pointer is, on the nearest snap line (Alt: free). The right part goes on
     playing what the clip played after the cut, and the right parts are selected afterwards;
-    all the cuts of one Split are one undo step. A song holds 4096 audio clips at most, and a
-    Split that would pass that is refused with the reason. Pattern clips do not slip; a split
+    all the cuts of one Split are one undo step, named Split in the Edit menu. A cut inside a
+    fade ends the fade at the cut: the left part keeps it, the right part plays at full level.
+    A song holds 4096 audio clips at most, and a Split that would pass that is refused with the
+    reason. Pattern clips do not slip; a split
     pattern clip stays linked to its pattern. A note the cut runs through ends at the cut, as
     at any clip's end: a channel that plays its sample whole still plays it whole.
+    **Chop at the snap** (Ctrl+Shift+E, or the Edit menu) cuts every selected audio clip at each
+    line of the playlist's snap that falls inside it: every bar, beat or step (a step when the
+    snap is None), following the song's time signature changes. The pieces stay where they were
+    and play exactly as the whole clip did (a stretched or warped clip's pieces keep its stretch
+    and its warp markers) while at most two clips sound together at a cut; where three or more
+    overlap there, the sum of what plays can differ in its last bits (about a ten-millionth of
+    full scale, far below hearing), because it is added up in another order. The fade in stays
+    on the first piece and the fade out on the last. A
+    line inside a fade in or a fade out is left uncut (a piece's fade cannot carry on into the
+    next), and the toolbar says how many were; a line exactly at a fade's end is cut. The new
+    pieces are added to the selection, every clip selected before staying selected, and the
+    whole chop is one undo step, named Chop. A clip with no line inside it is left as it is,
+    and when no clip is cut the toolbar says why. A line closer than 2 ms to the cut before it,
+    or to an edge of the clip that cuts into its sound, is left uncut too and counted apart (a
+    piece shorter than the 2 ms declick would ramp away to nothing once moved, and a short first
+    or last piece would make the seam ramp, so the pieces would no longer play as the whole
+    clip); a tick is that short only above 312.5 BPM (at the usual 96 ticks a beat).
+    **Split at markers** (the Edit menu, or an audio clip's menu) cuts every selected audio clip
+    at the slice markers of its sound (set in the sample editor) that fall inside the part the
+    clip plays; markers outside it are passed over. A stretched or warped clip is cut where each
+    marker plays through its stretch and warp markers. Each cut lands on the last tick at or
+    before the marker's moment, so a piece starts at its marker or less than a tick before it
+    (5.2 ms at 120 BPM) and its hit's attack stays whole; a marker in a clip's first tick makes
+    no cut, and two markers in one tick cut once (the toolbar counts those as falling on a line
+    already cut). As with Chop, the pieces left in place play exactly as the whole clip did
+    (with the same last-bits exception where three or more clips overlap), a
+    marker inside a fade or closer than 2 ms to another cut or to a cutting edge is left uncut
+    and counted (the toolbar says how many of each), the pieces are added to the selection, and
+    the whole split is one undo step, named Split at markers, with the same 256-piece and
+    4096-clip limits. When nothing is cut the toolbar says why: no slice markers on the clips'
+    sounds, none inside the clips, or every one left uncut.
+    One chop makes at most 256 pieces of a clip (a long clip by step can pass that: chop it by
+    beat or bar, or select less), and a chop past that, or past the song's 4096 audio clips, is
+    refused with the reason, nothing changed. Pattern clips are not chopped.
   - **Fades and crossfades**: point at an audio clip at least 24 px wide, or select it, and a
     round handle in the accent colour shows at each top corner of its body; a clip you are not
     pointing at shows none. Drag the left one inward for a fade in, the right one for a fade
@@ -136,9 +172,11 @@ Dawsome is not affiliated with Dawesome, the plugin maker, whose name sounds the
     undo step. Where a clip's edge cuts into its sound (it starts past the sound's start or
     stops before its end), a 2 ms ramp plays there so the cut does not click, unless the
     clip's own fade there is longer, or the clip next to it goes on with the same sound (a
-    split's two parts play as the clip did whole). A cut inside a fade, or one that leaves a
-    sliver shorter than 2 ms, gets a tiny ramp at the cut too, so it plays near the whole clip
-    but not exactly as it. A project with a fade is saved as format
+    split's two parts play as the clip did whole, a cut exactly at a fade's end too). A cut
+    inside a fade ends the fade at the cut: the left part fades up to the cut and the right part
+    plays at full level from there, each with a 2 ms ramp at the cut. A cut that leaves a sliver
+    shorter than 2 ms ramps at the cut too, so it no longer plays exactly as the whole clip. A
+    project with a fade is saved as format
     version 12, which earlier versions of Dawsome refuse to open.
   - **Transient marks**: a selected audio clip shows a small tick along the top of its body
     at each hit Dawsome found in its sound, drawn where that hit plays. The finder looks for a
@@ -146,6 +184,30 @@ Dawsome is not affiliated with Dawesome, the plugin maker, whose name sounds the
     at soft or legato material (pads, bowed or sung lines), which gets few marks or marks in
     the wrong places. Markers can always be placed by hand. For a long sound the marks appear
     a moment after the waveform.
+  - **Tempo of a loop**: an audio clip's settings strip (double-click the clip to show it)
+    starts with the tempo Dawsome reads from its transient marks, for the part of the sound
+    the clip plays: "128.0 BPM · 2 bars" when it is sure and the clip is cut to a whole number
+    of beats (the bars are left out when the clip's length and its beats disagree by more than
+    a third of a percent: the beats' tempo is then shown), "About 128.0 BPM? Check it with the
+    metronome." when it is not sure (as when every beat holds two more hits evenly between, so
+    the beat might as well be three times as fast), "No clear
+    beat. If this is a 4-bar loop: 120.0 BPM." for a short sound with no clear beat (a guess
+    from its length alone), "No steady beat found." when there is nothing to go on, and "The
+    tempo changes along this sound; no one tempo fits." for a drifting recording. A reading
+    can be half or double the tempo you hear; between the two, Dawsome shows the one nearer
+    the song's tempo (double only when most beats hold a hit halfway to the next). **÷2** and **×2** halve or double it, and the field beside them takes a
+    tempo you type (Enter sets it); this correction lasts for the session only and is not saved
+    with the project. **Fit to song** stretches the clip (through the same rule as an Alt drag
+    of its right edge, keeping its Stretch or Resample choice, Stretch when it has none) so the
+    beats of its part fill as many of the song's; after it the strip says what tempo the clip
+    plays at. A fit is counted in frames, so it does not follow a later change of the song's
+    tempo: the "plays at" figure then shows it is off. **Use as song tempo** sets the song to
+    the tempo the clip plays at and trims the clip to hold the same part of its sound at it;
+    other clips stay as they are, as when you type a tempo. Each of the two is one undo step,
+    and both are dim while there is no tempo (type one first). A stretch past a quarter or four
+    times, or a song tempo outside 10 to 522 BPM, is refused with the reason. The reading
+    needs clear hits: pads, sung lines and very busy mixes get unsure or no readings, and a
+    triplet or 6/8 feel can read at 3:2 of what you hear (type the tempo then).
   - **Warp markers**: one clip can stretch by different amounts in different parts. Select an
     audio clip and press **Warp** in its settings strip (double-click the clip to show it) or
     Ctrl+Shift+W; Esc, Warp again, or selecting something else leaves warp mode. In warp mode
@@ -197,6 +259,70 @@ Dawsome is not affiliated with Dawesome, the plugin maker, whose name sounds the
   what it played); Save as new file… writes the sound as it plays to a 32-bit float WAV beside
   the project's takes. Opened from a clip, the clip's part of the sound is marked on the ruler;
   a file changed on disk since its edits (another length) is said in the heading.
+  **Slice markers** mark where slices of the sound begin, for Split at markers on the playlist:
+  each a dashed line in the accent with a round handle at the top of the waveform. M adds one at
+  the cursor (where Play is while it plays, else the selection's start, else where you last
+  clicked), a double-click on an empty spot of the strip under the ruler where the handles sit
+  adds one there (a double-click on the waveform below it still selects the whole sound);
+  drag a handle to move its marker, right-click or double-click the handle to remove it, and
+  **Clear slice markers** on the row under the ops removes them all, which also counts them.
+  Each is one undo step. While Snap to zero is lit a marker lands on the nearest point within
+  2 ms where the wave rises through zero (Alt, or Alt+M: where you put it). A sound holds 256
+  slice markers at most, none on its first frame or at its end; a marker refused says why on
+  that row. A crop, a delete or a reverse carries the markers with the sound, and Revert takes
+  them back to where the file has them. Markers are marks only: they change nothing that plays
+  and earlier versions of Dawsome read past them.
+  **Find hits** on the same row places slice markers where the sound's hits begin, in one undo
+  step, beside the ones you placed (a found hit within 2 ms of one of yours is left to yours,
+  and one within 2 ms of the sound's start or end is left out: it would make a piece too short
+  to play). Each found marker lands on the nearest point within 2 ms where the wave rises
+  through zero.
+  Found markers are drawn dimmer, with a hollow handle; drag one and it becomes one of your own
+  (one step); right-click or double-click removes it, as with yours. Once hits were found a
+  **sensitivity** slider (0 to 100, 50 at first: the hits the transient marks show) sits beside
+  the buttons, on a row of its own in a narrow window: drag it right to find softer hits, left
+  for only the clearest; the found markers follow as you drag, your own stay, and letting go is
+  one undo step (Esc while dragging lets the drag go unkept). The Up and Down arrow keys, or
+  Ctrl and the mouse wheel, over the slider move it one at a time, each move one undo step. **Clear found hits** removes the found markers and keeps yours; Clear slice
+  markers removes both. The row counts both ("12 slice markers · 9 found"); when none are found
+  it says so and what to try, and past 256 slice markers in all it keeps the strongest hits and
+  says how many it found. The finder is the transient marks' own: good at clear hits (drums,
+  plucks, short notes), poor at soft or legato material (pads, bowed or sung lines), where you
+  place markers by hand. While the editor first reads a long sound, Find hits says so and waits.
+  `dawsome onsets <sound> [--sensitivity N] [--slice-markers] [--json]` prints the same hits or
+  slice markers for scripts.
+  **Slice to keys** on the same row makes the sound's slices playable from keys, in one undo
+  step: a new sampler named "<channel> slices" of the same file, with the sound's edits and both
+  kinds of slice marker, the source's volume and pan, slice 1 (the part before the first marker)
+  on C5 and each next slice one key up, each at the speed it was recorded; and a new pattern of
+  the same name with one note per slice in order, so playing the pattern plays the sound back.
+  Each note starts on the tick at or before its slice's start at the project's tempo (the sound
+  at its own speed: a clip's stretch or warp markers are not followed) and lasts to the next
+  note, the last one the length of its slice (at least a step). Opened from an audio clip, the
+  pattern's clip goes where that clip starts, on the first track below it with room (a track
+  is added when there is none). The new channel and pattern are selected, so the computer
+  keyboard, a MIDI keyboard and pattern mode play them; the source channel is left as it was.
+  It takes up to 64 slices (C5 to D#10); a sound with no slice marker or with more slices
+  dims the button, and the hint bar says why. On such a sampler a new slice cuts the one
+  before it (Cut itself, turned on), each slice stops at the next marker, and the last 2 ms of
+  each slice fade out (all of a shorter slice), so nothing clicks. **Play to end**, on the same
+  row while the editor shows such a sampler, lets each key play on to the sound's end with
+  several slices sounding at once (Cut itself off); off again, each slice stops at its marker
+  and cuts the one before: turning Play to end off turns "One note at a time" (Cut itself)
+  back on. **Slices on keys**, on that row too, is lit while the keys play slices (and shows,
+  unlit, on any sampler with slice markers): off, in one undo step, every key plays the whole
+  sound again at a speed from the key, the markers kept and Cut itself left as you set it;
+  lit again, the keys play the slices, each to the next marker. Play to end shows only while
+  it is lit. A slice follows a note's velocity as the sampler itself does (the level is the
+  velocity, weighted by the instrument window's Velocity), not by an instrument set's curve.
+  Moving, adding or removing a slice marker moves the slices the keys play. Reverse and a
+  start point are not taken while the keys play slices: the instrument window dims Reverse
+  and Start, the hint bar says why, and Slices on keys is dimmed while either is set. Giving
+  such a sampler another file (Change sample…, a drop on its row, a Library sound let go of on
+  its header) takes its slice markers away with the old file and turns Slices on keys off in
+  the same undo step. A project with
+  such a sampler is saved as format version 14, which earlier versions of Dawsome refuse by
+  that number.
 - **Mixer**: the master and 16 inserts (up to 500), faders, pan, mute, solo, sends (a send that
   would make a loop is refused), up to ten effects per insert. Mixer insert… in a channel's
   right-click menu (and at the end of its instrument window's Out list) gives the channel an
@@ -301,6 +427,63 @@ Dawsome is not affiliated with Dawesome, the plugin maker, whose name sounds the
     is. Bass mono (Off, or 50 to 500 Hz) makes the sound mono below that frequency: the
     difference between the sides goes through a 12 dB per octave high-pass there, so an octave
     below it the sides are about 12 dB quieter, and the middle is untouched.
+- **Meters**: a window of its own (the digit 7, or Edit → Meters…, opens and closes it) that
+  measures the master as you hear it, after its effects, fader and pan, but never the metronome
+  (ITU-R BS.1770-5 and EBU Tech 3341, as `render --report` measures a file). It measures
+  whether or not it is open, from the moment the app starts, so you can open it after playing.
+  - **Momentary** is how loud the last 0.4 s were and **Short-term** the last 3 s, in LUFS.
+  - **Integrated** is how loud the whole song played since the last Reset is, in LUFS: the
+    number streaming services and broadcasters turn songs to. It reads in the meters' green
+    when it lies within 1 LU of the target.
+  - **Range** is how far the song's loud and quiet parts lie apart, in LU (it settles after
+    about a minute of song).
+  - **True peak max** is the highest point the wave reached between the samples, in dBTP, and
+    **Peak max** the highest sample, in dBFS, both since the last Reset. The Limiter holds the
+    samples under its ceiling; between them the wave can go a little higher, which is what True
+    peak shows.
+  - The two **peak meters** show each side's samples from −60 to 0 dBFS: they rise at once,
+    fall 20 dB a second and keep a mark at the highest point for 1.5 s; the small mark over a
+    meter turns red when that side passed 0 dBFS, until Reset.
+  - The **loudness bar** runs from −40 to 0 LUFS: it fills to the momentary loudness, a line
+    marks the integrated loudness, and ticks mark broadcast's −23 ("EBU") and streaming's −14,
+    the target's brighter.
+  - **Target** (−14, −16 or −23 LUFS) chooses what the integrated loudness is held to; it is
+    kept for the next start. **Reset** forgets the integrated loudness, the range and both
+    maxes and turns the red marks off; Play does not, so a song played in parts still reads as
+    a whole, and opening or starting a document resets them.
+  - A note played while the song is stopped moves the peak meters and the momentary
+    loudness, and counts in the maxes, but stays out of the integrated loudness and the range,
+    which only the song played adds to.
+  - A line at the window's foot says when a plugin sent samples that are not numbers; they
+    are measured as silence. "—" stands for no reading: silence, or a song shorter than the
+    0.4 s (3 s for Short-term and Range) a reading needs.
+  - The **spectrum** at the window's top shows how loud each frequency is, from 20 Hz at the
+    left to 20 kHz at the right (lines at 50, 100, 200 and 500 Hz and 1, 2, 5 and 10 kHz), and
+    from 0 dB at the top to −90 dB at the foot (lines every 20 dB). A full-scale sine wave reads
+    0 dB. The bright curve is the sound now: it rises at once and falls back over about a third
+    of a second. The grey line over it holds each frequency's highest point for 1.5 s, then
+    falls 20 dB a second. It shows while the window is open, the song playing or not, so a
+    note played while stopped shows too.
+  - **Tilt** turns the curves 4.5 dB per octave about 1 kHz (lower frequencies down, higher
+    ones up), so a mix that sounds balanced reads about flat; it is off at first and kept for
+    the next start.
+  - The spectrum reads the two sides added together, so a sound that is opposite on the left
+    and right (one side the other turned upside down) cancels and shows nothing.
+  - It reads the newest 4096 samples at a time, so its frequencies lie about 11.7 Hz apart at
+    48 kHz: in the bass, where that is wide on the scale, the curve draws as steps. Above half
+    the song's sample rate there is nothing to show, so at a rate under 40 kHz the curve ends
+    before 20 kHz. The level lines' words sit on the plot's own ground, so the curves pass under
+    them.
+  - **The export's report**: a WAV or MP3 export (the pattern or the song) is measured the same
+    way as it renders, and ends on a report of the file: its name, the integrated loudness
+    (LUFS) with the window's target beside it (green within 1 LU, as in the window), the
+    loudness range (LU), the true peak (dBTP) and the sample peak (dBFS), one decimal each and
+    "—" where there is no reading, a line when a plugin sent samples that are not numbers, and
+    the plugins that failed. The numbers are `dawsome render --report`'s for the same project
+    and bars. It reads the master's frames before the file rounds them, so measuring changes no
+    byte of the file; an MP3's are of the frames the encoder was given, not of the decoded file
+    (the report says "Measured before MP3 encoding"), which can peak a little higher. OK, Enter
+    or Esc closes it; nothing is written beside the file. Stems are not measured.
 - **Sound**: a sample or an instrument set's sound played off its own pitch (another key, the
   channel's tuning, the bend, the mod wheel's vibrato, a resampled audio clip) is read between
   its recorded frames by 4-point cubic Hermite interpolation, a common realtime choice in
@@ -370,8 +553,8 @@ Dawsome is not affiliated with Dawesome, the plugin maker, whose name sounds the
   autosave and recovery after a crash, recent files, MIDI file import and export per pattern,
   export to WAV (16-bit, 24-bit or 32-bit float) or MP3
   (320 kbps), a 16-bit file dithered (TPDF noise of one step at most, so a quiet fade ends in a
-  soft hiss rather than in steps; the export dialog's Dither set Off rounds plainly), and export
-  for other programs: the song as one MIDI file, stems, DAWproject (see
+  soft hiss rather than in steps; the export dialog's Dither set Off rounds plainly), each ending
+  on a report of the file's loudness and peaks (see **Meters**), and export for other programs: the song as one MIDI file, stems, DAWproject (see
   [Taking a song to another program](#taking-a-song-to-another-program)). A project opens on its
   music: the first clip on Track 1 (else on the topmost track holding one) chooses the pattern and
   channel shown, in song mode.
@@ -792,7 +975,7 @@ programs are given shows the windows a little softer.
 | Space | play / stop |
 | Shift+Space | the piano roll's Play / Stop (while the roll has the keys) |
 | L (Shift+L while the computer keyboard plays notes) | pattern or song mode |
-| 1, 2, 3, 4, 5, 6 | channel rack, playlist, piano roll, mixer, Library, the Settings window |
+| 1, 2, 3, 4, 5, 6, 7 | channel rack, playlist, piano roll, mixer, Library, the Settings window, the Meters window |
 | F5, F6, F7, F8, F9, F10 | playlist, channel rack, piano roll, Library, mixer, the Settings window |
 | F1 | the Help window |
 | Ctrl+= (or Ctrl+Plus), Ctrl+-, Ctrl+0 | zoom every window a step larger, a step smaller, back to 100 % |
@@ -801,6 +984,8 @@ programs are given shows the windows a little softer.
 | Ctrl+A | select all notes in the piano roll |
 | Ctrl+B, Ctrl+D | duplicate the selection one selection length later |
 | Ctrl+E | split the selected clips at the song marker, or the clip under the pointer |
+| Ctrl+Shift+E | chop the selected audio clips at every line of the snap |
+| M (Alt+M: where the cursor is, not snapped) | in the sample editor: a slice marker at the cursor |
 | Ctrl+Shift+X | crossfade the two selected audio clips that overlap on a track |
 | Ctrl+Shift+W | warp markers on the selected audio clip: warp mode on or off |
 | Ctrl+Shift+Q | quantize audio: the selected audio clips' hits moved onto the snap |
@@ -822,12 +1007,16 @@ With the mouse: Alt+drag an audio clip's right edge stretches its sound to fill 
 its audio inside it; Alt+wheel changes the playlist's track
 height; a double click puts a fader back to unity and a pan back to the center; a double click
 on a note deletes it and a right click opens the notes menu; on a playlist clip a right click
-deletes it, Shift+right-click mutes it and Ctrl+right-click opens its menu (unlink, link back).
+deletes it, Shift+right-click mutes it and Ctrl+right-click opens its menu (a pattern clip's:
+unlink, link back; an audio clip's, which selects it first when it is not selected: Split where
+the menu opened, Chop at the snap, Split at markers, Crossfade, Quantize audio and Edit sample…,
+each with its keys, dim with the reason in the hint bar where it cannot act).
 The piano roll's keys (the arrows,
 Delete, Ctrl+D, C, X, V and A) act on it after a click in it, or while the cursor is over it with
 notes selected, even while the computer keyboard plays notes. In the sample editor's window,
-Space plays the selection, Delete deletes it, Ctrl+A selects the whole sound and Esc clears the
-selection, then closes the window; a double-click on an audio clip opens it.
+Space plays the selection, Delete deletes it, Ctrl+A selects the whole sound, M adds a slice
+marker at the cursor (Alt+M: not snapped to zero) and Esc clears the selection, then closes the
+window; a double-click on an audio clip opens it.
 
 ## Command line
 
@@ -837,6 +1026,8 @@ dawsome render song.json cd.wav --bits 16 --no-dither # 16 bits rounded plainly,
 dawsome render live.json live.wav --input-feed take.wav   # input channels play take.wav
 dawsome render song.json bass.wav --pattern Verse --channel Bass --once
                                                       # one channel's notes of a pattern, once
+dawsome render song.json song.wav --song --bars 64 --report loudness.json
+                                                      # and how loud it is, as JSON
 dawsome scan                                          # find CLAP and VST3 plugins
 dawsome smf-import song.json melody.mid out.json --pattern 1 --channel 2
 dawsome smf-export song.json melody.mid --pattern 1 --channel 2
@@ -852,6 +1043,25 @@ it, as the piano roll's Play does (its sound through the mixer as ever), and `--
 single time, so the file is one pass long. `--bars` counts bars of the meter that plays: the
 song's, across its changes, with `--song`, a pattern's own otherwise (a 3/4 bar is 288 ticks, a
 4/4 one 384).
+
+`--report FILE` measures the render as it is written and saves the result to FILE as one line of
+JSON: `{"format":1,"sample_rate":44100,"frames":2822400,"seconds":64.0,"integrated_lufs":-14.2,
+"loudness_range_lu":5.3,"true_peak_dbtp":-0.1,"sample_peak_dbfs":-0.3,"non_finite_samples":0}`. The
+integrated loudness is the whole render's, in LUFS, measured as ITU-R BS.1770-5 and EBU Tech 3341
+say (K-weighted, gated in 400 ms blocks): streaming services turn songs to about −14 LUFS, broadcast
+in Europe to −23. The loudness range (LU, EBU Tech 3342) says how far the loud and the quiet parts
+lie apart. The true peak (dBTP) is the highest point of the wave between the samples too, which can
+lie above the sample peak (dBFS) after a limiter, and is never reported below it; keep it under −1
+dBTP for files that will be turned into MP3 or AAC. A value is `null` where there is none: silence,
+or a render shorter than the 400 ms a block needs (3 s for the loudness range). `non_finite_samples`
+counts samples of the render that are not numbers (NaN or infinite, which a broken plugin can make):
+each is measured as silence, the program prints a warning, and a count above 0 means the file holds
+them too. The numbers are those of the frames as rendered, before a 16-bit, 24-bit or MP3 file
+rounds them; measuring changes no byte of the file. For any tone from 20 Hz to 20 kHz, the readings
+are within 0.01 LU of the standard's filter at 44.1 and 48 kHz and up to 0.05 LU low at 88.2 kHz and
+above; a project rate below 44.1 kHz can read high, by up to 0.1 LU at 22.05 kHz, 0.3 LU at 11.025
+kHz and half a unit (0.51 LU) at 8 kHz.
+
 `dawsome-app --help` lists the app's own options, among them those for scripted runs
 (screenshots, `--window-size`): `--window-position <x>,<y>` opens the main window with its
 top-left corner there, in the desktop's logical pixels (on another monitor, say), on X11 and
@@ -1073,6 +1283,9 @@ The `XDG_*` variables move these folders as usual; `DAWSOME_CONFIG_HOME`, `DAWSO
 - Pitched sounds are read by 4-point Hermite interpolation; there is no windowed-sinc read, so a
   note far above its sound's root still folds a little of its highs back below. The Density
   saturator runs without oversampling.
+- An AIFF or AIFC file cut short (a recording stopped part way, a partial copy) does not open,
+  where 0.1.6 played what it held; a WAV, FLAC, MP3 or Ogg file cut short plays what it holds.
+  FLAC of more than 24 bits per sample does not open.
 - The built-in effects and Dawsome Synth take each new setting at once, with no smoothing: fast
   automation of a filter's cutoff or a distortion's drive can be heard stepping. The synth's
   filter is not turned down as its resonance rises (the Filter effect's is), so a high

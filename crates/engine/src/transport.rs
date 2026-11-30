@@ -70,6 +70,18 @@ pub enum Control {
     /// Switches the metronome on or off: while the transport plays, a click on every beat,
     /// accented on a bar's first, after the master (so never recorded).
     Metronome(bool),
+    /// Switches the master's measuring on or off ([`crate::dsp::loudness::Measurer`]): while
+    /// on, every frame the player hands out, stopped or playing, is measured before any click
+    /// is added, and its 10 ms records go to the UI on the meter ring
+    /// ([`crate::realtime::RealtimeLink::read_meter_records`]). Off at first. Why: an offline
+    /// render measures for itself, and a player measuring there would fill a ring nobody reads.
+    Meter(bool),
+    /// Switches the spectrum's feed on or off: while on, every frame the player hands out,
+    /// stopped or playing, goes onto the spectrum ring where the meter measures it (before any
+    /// click), for the Meters window's spectrum
+    /// ([`crate::realtime::RealtimeLink::read_spectrum`]). Off at first; the app sends it only
+    /// while that window is open. Why: closed, the spectrum costs the audio thread nothing.
+    Spectrum(bool),
 }
 
 /// What a [`Control::Param`] sets.
@@ -276,7 +288,9 @@ impl Transport {
             | Control::LiveNoteOff { .. }
             | Control::LiveNotesOff
             | Control::LiveControl { .. }
-            | Control::Metronome(_) => false,
+            | Control::Metronome(_)
+            | Control::Meter(_)
+            | Control::Spectrum(_) => false,
         }
     }
 

@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use dawsome_engine::dsp::instrument::SLICE_KEYS;
 use dawsome_engine::dsp::laws::fader_gain;
 use dawsome_engine::processor::{param_values, ProcessorFactory, Registry};
 use dawsome_engine::project::{
@@ -297,7 +298,8 @@ impl TrackRow {
     pub const ALL: [TrackRow; 2] = [TrackRow::Rename, TrackRow::Delete];
 }
 
-/// A row of a pattern clip's menu (Ctrl+right-click on the clip): it shows the rows that apply.
+/// A row of a clip's menu (Ctrl+right-click on the clip): a pattern clip's shows the rows that
+/// apply, an audio clip's every row, dim with the reason in the hint bar where it cannot act.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClipRow {
     /// "Unlink (make unique)": shown while other clips play the clip's pattern too.
@@ -307,12 +309,32 @@ pub enum ClipRow {
     /// "Use the time signature here": shown while the clip's pattern counts in another
     /// signature than the song's meter at the clip's start.
     UseSignature,
+    /// An audio clip's: the clip cut where the menu opened, as Split under the pointer cuts.
+    Split,
+    /// The Edit menu's Chop at the snap, Split at markers, Crossfade and Quantize audio, on the
+    /// selection.
+    Chop,
+    SplitAtMarkers,
+    Crossfade,
+    QuantizeAudio,
+    /// "Edit sample…": the clip's sound in the sample editor.
+    EditSample,
 }
 
 impl ClipRow {
     /// Every row, as the hint table's test walks them.
     #[cfg(test)]
-    pub const ALL: [ClipRow; 3] = [ClipRow::Unlink, ClipRow::LinkBack, ClipRow::UseSignature];
+    pub const ALL: [ClipRow; 9] = [
+        ClipRow::Unlink,
+        ClipRow::LinkBack,
+        ClipRow::UseSignature,
+        ClipRow::Split,
+        ClipRow::Chop,
+        ClipRow::SplitAtMarkers,
+        ClipRow::Crossfade,
+        ClipRow::QuantizeAudio,
+        ClipRow::EditSample,
+    ];
 }
 
 /// A row of the File menu; `Recent` stands for each recent file.
@@ -363,23 +385,29 @@ pub enum EditRow {
     Delete,
     Duplicate,
     Split,
+    Chop,
+    SplitAtMarkers,
     Crossfade,
     QuantizeAudio,
     SelectAll,
     Settings,
+    Meters,
 }
 
 impl EditRow {
-    pub const ALL: [EditRow; 9] = [
+    pub const ALL: [EditRow; 12] = [
         EditRow::Undo,
         EditRow::Redo,
         EditRow::Delete,
         EditRow::Duplicate,
         EditRow::Split,
+        EditRow::Chop,
+        EditRow::SplitAtMarkers,
         EditRow::Crossfade,
         EditRow::QuantizeAudio,
         EditRow::SelectAll,
         EditRow::Settings,
+        EditRow::Meters,
     ];
 }
 
@@ -474,18 +502,46 @@ pub enum ClipControl {
     Warp,
     PitchDown,
     PitchUp,
+    /// The tempo read from the clip's sound (or set here).
+    Tempo,
+    TempoHalf,
+    TempoDouble,
+    /// The field a tempo for the sound is typed in.
+    TempoTyped,
+    /// Fit to song, dim while the sound has no tempo.
+    FitToSong {
+        dim: bool,
+    },
+    /// Use as song tempo, dim while the sound has no tempo.
+    UseAsSongTempo {
+        dim: bool,
+    },
     Close,
 }
 
 impl ClipControl {
-    pub const ALL: [ClipControl; 7] = [
+    /// Every control the strip builds, in its order (Fit and Use as song tempo lit; the strip
+    /// dims them by the clip's tempo).
+    pub const ALL: [ClipControl; 13] = [
         ClipControl::NoStretch,
         ClipControl::Resample,
         ClipControl::Stretch,
         ClipControl::Warp,
         ClipControl::PitchDown,
         ClipControl::PitchUp,
+        ClipControl::Tempo,
+        ClipControl::TempoHalf,
+        ClipControl::TempoDouble,
+        ClipControl::TempoTyped,
+        ClipControl::FitToSong { dim: false },
+        ClipControl::UseAsSongTempo { dim: false },
         ClipControl::Close,
+    ];
+    /// The controls the hint table holds a dim reason for.
+    #[cfg(test)]
+    pub const DIMMED: [ClipControl; 2] = [
+        ClipControl::FitToSong { dim: true },
+        ClipControl::UseAsSongTempo { dim: true },
     ];
 }
 
@@ -501,6 +557,10 @@ pub enum SoundPart {
     EditSample,
     Control(Control),
     Flag(Flag),
+    /// Reverse, dim on a sampler playing its slices from keys.
+    SlicedReverse,
+    /// Start, dim on a sampler playing its slices from keys.
+    SlicedStart,
     More,
     OpenPlugin,
     /// The output chooser: the mixer insert the channel plays into.
@@ -548,6 +608,8 @@ impl SoundPart {
             SoundPart::EditSample,
             SoundPart::Flag(Flag::Reverse),
             SoundPart::Flag(Flag::Filter),
+            SoundPart::SlicedReverse,
+            SoundPart::SlicedStart,
             SoundPart::More,
             SoundPart::OpenPlugin,
             SoundPart::Insert,
@@ -636,7 +698,7 @@ impl Tool {
             Tool::File,
             Tool::Help,
         ];
-        tools.extend(Panel::ALL.map(Tool::Panel));
+        tools.extend(Panel::TOOLBAR.map(Tool::Panel));
         tools
     }
 }
@@ -778,6 +840,9 @@ pub struct Context<'a> {
     /// The fades (in, out, frames) a held fade handle gives its clip as the drag stands, which
     /// the handle's hint says while it is dragged.
     pub held_fades: Option<(ClipId, u64, u64)>,
+    /// The rows of the audio clip's menu open that cannot act now, and why: the hint bar says
+    /// it over each.
+    pub dimmed_clip_rows: Vec<(ClipRow, &'static str)>,
 }
 
 /// What the toolbar's Play and the play mode's switch add while the piano roll's player has
@@ -991,6 +1056,17 @@ fn parts(hover: &Hover, context: &Context) -> [Option<String>; 3] {
         Hover::Library(part) => library_parts(part, context.keys),
         Hover::Setting(hit) => setting_parts(*hit, context.keys),
         Hover::Keys(hit) => keys_parts(*hit, context.keys),
+        Hover::Menu(MenuRow::Clip(row)) => match context
+            .dimmed_clip_rows
+            .iter()
+            .find(|(dimmed, _)| dimmed == row)
+        {
+            Some((_, why)) => {
+                let [name, ..] = menu_parts(MenuRow::Clip(*row), context.keys);
+                [name, None, Some((*why).to_owned())]
+            }
+            None => menu_parts(MenuRow::Clip(*row), context.keys),
+        },
         Hover::Menu(row) => menu_parts(*row, context.keys),
         Hover::Picker(part) => picker_parts(*part),
         Hover::ClipControl(control) => clip_control_parts(*control),
@@ -1099,6 +1175,15 @@ fn menu_parts(row: MenuRow, keys: &Keys) -> [Option<String>; 3] {
                 "the selected clips at the song marker, or the clip under the pointer",
                 Action::Split,
             ),
+            EditRow::Chop => keyed(
+                "Chop at the snap",
+                "the selected audio clips cut at every line of the snap inside them (a step when None)",
+                Action::Chop,
+            ),
+            EditRow::SplitAtMarkers => two(
+                "Split at markers",
+                "the selected audio clips cut at the slice markers of their sounds (set in the sample editor)",
+            ),
             EditRow::Crossfade => keyed(
                 "Crossfade",
                 "two selected audio clips that overlap on a track, faded across the overlap",
@@ -1114,6 +1199,11 @@ fn menu_parts(row: MenuRow, keys: &Keys) -> [Option<String>; 3] {
                 "Settings\u{2026}",
                 "the audio and MIDI devices, and the keys",
                 Action::Panel(Panel::Settings),
+            ),
+            EditRow::Meters => keyed(
+                "Meters\u{2026}",
+                "how loud the song is and how high its peaks reach",
+                Action::Panel(Panel::Meters),
             ),
         },
         MenuRow::Channel(row) => match row {
@@ -1164,6 +1254,34 @@ fn menu_parts(row: MenuRow, keys: &Keys) -> [Option<String>; 3] {
                 "Use the time signature here",
                 "gives the pattern the song's time signature where this clip starts; every clip of it follows",
             ),
+            ClipRow::Split => keyed(
+                "Split",
+                "this clip cut in two where the menu opened (on the snap)",
+                Action::Split,
+            ),
+            ClipRow::Chop => keyed(
+                "Chop at the snap",
+                "the selected audio clips cut at every line of the snap inside them",
+                Action::Chop,
+            ),
+            ClipRow::SplitAtMarkers => two(
+                "Split at markers",
+                "the selected audio clips cut at the slice markers of their sounds",
+            ),
+            ClipRow::Crossfade => keyed(
+                "Crossfade",
+                "the two selected overlapping audio clips faded across the overlap",
+                Action::Crossfade,
+            ),
+            ClipRow::QuantizeAudio => keyed(
+                "Quantize audio",
+                "the hits of the selected audio clips moved onto the snap, by warp markers",
+                Action::QuantizeAudio,
+            ),
+            ClipRow::EditSample => two(
+                "Edit sample\u{2026}",
+                "this clip's sound in the sample editor: crop, fade, slice markers; its file stays as it is",
+            ),
         },
         MenuRow::Record(row) => {
             let (name, does) = row.parts();
@@ -1202,6 +1320,32 @@ fn clip_control_parts(control: ClipControl) -> [Option<String>; 3] {
         ),
         ClipControl::PitchDown => two("Pitch", "a semitone down, while stretched"),
         ClipControl::PitchUp => two("Pitch", "a semitone up, while stretched"),
+        ClipControl::Tempo => two(
+            "Tempo",
+            "of the clip's sound, read from its transient marks; check it with the metronome",
+        ),
+        ClipControl::TempoHalf => two("\u{f7}2", "halves the sound's tempo, for this session"),
+        ClipControl::TempoDouble => two("\u{d7}2", "doubles the sound's tempo, for this session"),
+        ClipControl::TempoTyped => two(
+            "Tempo",
+            "type the sound's tempo in BPM, Enter sets it for this session (not saved)",
+        ),
+        ClipControl::FitToSong { dim: false } => two(
+            "Fit to song",
+            "stretches the clip so its beats fall on the song's; one undo step",
+        ),
+        ClipControl::UseAsSongTempo { dim: false } => two(
+            "Use as song tempo",
+            "the song takes the tempo this clip plays at, the clip keeps its part; one undo step",
+        ),
+        ClipControl::FitToSong { dim: true } | ClipControl::UseAsSongTempo { dim: true } => {
+            let name = if control == (ClipControl::FitToSong { dim: true }) {
+                "Fit to song"
+            } else {
+                "Use as song tempo"
+            };
+            two(name, "dim: no one tempo was read from this sound; type its tempo first")
+        }
         ClipControl::Close => two("Close", "hides these settings"),
     }
 }
@@ -1214,9 +1358,88 @@ fn editor_parts(part: EditorPart, keys: &Keys) -> [Option<String>; 3] {
             "Waveform",
             format!(
                 "drag to select; click: Play starts there; Shift+click stretches the selection; \
-                 double-click or {} selects it all; Ctrl+wheel zooms, the wheel scrolls",
-                keys.first(Action::SelectAll)
+                 double-click or {} selects it all; Ctrl+wheel zooms, the wheel scrolls; {} adds \
+                 a slice marker at the cursor",
+                keys.first(Action::SelectAll),
+                keys.first(Action::SliceMarker)
             ),
+        ),
+        EditorPart::SliceMarker => two(
+            "Slice marker",
+            "where a slice begins: drag moves it (Alt: not snapped to zero); right-click or \
+             double-click removes it; Split at markers on the playlist cuts the clips there"
+                .to_owned(),
+        ),
+        EditorPart::MarkerStrip => two(
+            "Slice marker strip",
+            format!(
+                "where the slice markers' handles sit: double-click adds one here (Alt: not \
+                 snapped to zero); {} adds one at the cursor",
+                keys.first(Action::SliceMarker)
+            ),
+        ),
+        EditorPart::ClearMarkers => two(
+            "Clear slice markers",
+            "removes every slice marker of the sound, placed by hand and found, in one step"
+                .to_owned(),
+        ),
+        EditorPart::FoundMarker => two(
+            "Found hit",
+            "a slice marker Find hits placed, drawn dimmer: drag to keep it as your own (Alt: \
+             not snapped to zero); right-click or double-click removes it"
+                .to_owned(),
+        ),
+        EditorPart::FindHits => two(
+            "Find hits",
+            "places slice markers where the sound's clear hits begin (drums, plucks; soft or \
+             legato sounds give few), beside your own, in one step; dim while the sound is read"
+                .to_owned(),
+        ),
+        EditorPart::Sensitivity => two(
+            "Sensitivity",
+            "how soft a hit Find hits takes, 0 to 100: right finds more; the found markers \
+             follow as you drag, your own stay, one step on release"
+                .to_owned(),
+        ),
+        EditorPart::ClearFoundHits => two(
+            "Clear found hits",
+            "removes the slice markers Find hits placed, your own kept, in one step".to_owned(),
+        ),
+        EditorPart::SliceToKeys { slices } if slices < 2 => two(
+            "Slice to keys",
+            "dim: it needs slice markers, and this sound has none; place them by hand or with \
+             Find hits"
+                .to_owned(),
+        ),
+        EditorPart::SliceToKeys { slices } if slices > SLICE_KEYS => two(
+            "Slice to keys",
+            format!("dim: it takes {SLICE_KEYS} slices, and this sound has {slices}"),
+        ),
+        EditorPart::SliceToKeys { slices } => two(
+            "Slice to keys",
+            format!(
+                "a new sampler that plays these {slices} slices from keys, the first on C5 and \
+                 one key up for each, one at a time, and a pattern of them in order (under the \
+                 clip the editor came from), in one step"
+            ),
+        ),
+        EditorPart::SlicesOnKeys { dim: true } => two(
+            "Slices on keys",
+            "dim: slices play parts of the sound, and this sampler plays it backwards or from a \
+             start; turn Reverse and Start off in the instrument window"
+                .to_owned(),
+        ),
+        EditorPart::SlicesOnKeys { dim: false } => two(
+            "Slices on keys",
+            "lit: each key from C5 up plays one slice as recorded; off: every key plays the \
+             whole sound, pitched, the markers kept; in one step"
+                .to_owned(),
+        ),
+        EditorPart::PlayToEnd => two(
+            "Play to end",
+            "lit: each key plays its slice on to the sound's end, several at once; off: each \
+             slice stops at the next marker and a new one cuts it"
+                .to_owned(),
         ),
         EditorPart::Play => two(
             "Play",
@@ -1314,6 +1537,16 @@ fn sound_parts(part: SoundPart) -> [Option<String>; 3] {
              one undo step a drag",
         ),
         SoundPart::Flag(Flag::Reverse) => three("Reverse".to_owned(), "plays the sound backwards"),
+        SoundPart::SlicedReverse => three(
+            "Reverse".to_owned(),
+            "dim: this sampler plays its slices from keys, each read forwards; turn Slices on \
+             keys off in the sample editor to play the sound backwards",
+        ),
+        SoundPart::SlicedStart => three(
+            Control::Start.label().to_owned(),
+            "dim: this sampler plays its slices from keys, each from its own marker; turn \
+             Slices on keys off in the sample editor to start the sound later",
+        ),
         SoundPart::Flag(Flag::Filter) => three(
             "Low-pass filter".to_owned(),
             "on, it takes away what is above the cutoff",
@@ -2353,6 +2586,7 @@ mod tests {
             draw_length: Ticks(24),
             warping: None,
             held_fades: None,
+            dimmed_clip_rows: Vec::new(),
         }
     }
 
@@ -2993,7 +3227,7 @@ mod tests {
         for part in PickerPart::CONTROLS {
             hinted(&Hover::Picker(part), &context);
         }
-        for control in ClipControl::ALL {
+        for control in ClipControl::ALL.into_iter().chain(ClipControl::DIMMED) {
             hinted(&Hover::ClipControl(control), &context);
         }
         for part in QuantizePart::ALL {

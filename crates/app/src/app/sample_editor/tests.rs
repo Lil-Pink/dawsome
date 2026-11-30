@@ -37,6 +37,7 @@ use crate::ui::panels::Panel;
 use crate::ui::playlist_layout::ClipPart;
 use crate::ui::playlist_layout::{HEADER_HEIGHT, RULER_HEIGHT as PLAYLIST_RULER};
 use crate::ui::sample_editor::{EditorOp, SampleEditorMessage as M, WINDOW_SIZE};
+use dawsome_engine::edit::Edit;
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures")
@@ -1173,7 +1174,11 @@ fn the_doors_open_the_editor_from_a_clip_the_rack_menu_and_the_instrument_window
 
     // A scripted run's --open-sample-editor clip:1 with a selection: opened as the clip's
     // double-click opens it, the clip's window shown, the part selected in it.
-    let _ = app.open_sample_editor_at_start(crate::args::EditorOn::Clip(1), Some((50_000, 60_000)));
+    let _ = app.open_sample_editor_at_start(crate::args::EditorAtStart {
+        on: crate::args::EditorOn::Clip(1),
+        select: Some((50_000, 60_000)),
+        size: None,
+    });
     assert_eq!(app.sample_editor_on(), Some(ChannelId(2)));
     assert_eq!(bracket(&app), Some((48_000, 72_000)));
     assert_eq!(selection(&app), Some((50_000, 60_000)));
@@ -1284,7 +1289,7 @@ fn the_editors_sound_finds_its_onsets_on_a_worker() {
     let onsets = |app: &App| {
         let channel = &app.session.project().channels[&ChannelId(2)];
         match clips::look_of(&app.looks.files, channel) {
-            Some(FileLook::Ready(_, onsets)) => Some(onsets.clone()),
+            Some(FileLook::Ready(_, marks)) => Some(marks.as_ref().map(|m| m.onsets.clone())),
             _ => None,
         }
     };
@@ -1719,4 +1724,946 @@ fn opening_a_project_sweeps_what_a_killed_save_left() {
         "the project opened by File → Open"
     );
     let _ = fs::remove_dir_all(&dir);
+}
+
+// ---------- slice markers ----------
+//
+// On gen_p41's projects: p41_at_markers_stretched.json's audio channel plays gen_p39's "tone",
+// 24000 frames of the saw ((k * 7919) % 4096) / 8192 - 0.25 at 48 kHz, slice markers at 6000,
+// 12345 and 20000. The saw falls 273/8192 a frame and wraps up every 15 frames, so it rises
+// through zero (sum(i - 1) <= 0 <= sum(i)) at 9003, 9018, 9033, 9048, ... (worked out by hand
+// from the formula): a marker asked at 9000 snaps 3 frames on to 9003, one at 9041 to 9048
+// (7 on, against 8 back to 9033), both within the 96 frames of 2 ms. gen_p38's ramp
+// (p41_marked.json: k / 2^18, never below zero) rises through zero nowhere past frame 1, so
+// there a marker stays where it is asked. Fitted across the first window's 876 px a frame is
+// 24000 / 876 px wide: x 330 is the edge at frame 9041, x 500 at 13699.
+
+/// The slice markers of the channel the editor is on, as the document holds them.
+fn slice_markers(app: &App) -> Vec<u64> {
+    let channel = app.sample_editor_on().expect("open");
+    app.session.project().channels[&channel]
+        .edits
+        .markers
+        .clone()
+}
+
+/// The editor's marker row's notice.
+fn marker_notice(app: &App) -> Option<String> {
+    app.sample_editor.as_ref()?.notice.clone()
+}
+
+/// `fixture`'s channel 1 in the editor, its sound made.
+fn on_marked(fixture: &str) -> (App, Player, window::Id) {
+    let (mut app, player, _main) = app_on(fixture);
+    let editor = open(&mut app, 1);
+    assert!(app.editor_ready(), "the sound is made");
+    (app, player, editor)
+}
+
+/// The step just taken is named `name`, an undo gives `before` back byte for byte and a redo
+/// the bytes it left.
+fn one_named_step(app: &mut App, before: &str, steps: usize, name: &str) {
+    let after = saved(app);
+    assert_ne!(after, before, "{name}: a change");
+    assert_eq!(
+        app.session.history().undo_len(),
+        steps + 1,
+        "{name}: one step"
+    );
+    assert_eq!(app.session.history().undo_name(), Some(name));
+    let _ = app.update(Message::Undo);
+    assert_eq!(saved(app), before, "{name}: undone");
+    let _ = app.update(Message::Redo);
+    assert_eq!(saved(app), after, "{name}: redone");
+}
+
+fn m_key(app: &mut App, editor: window::Id, modifiers: Modifiers) {
+    let _ = app.update(Message::ModifiersChanged(modifiers));
+    key(
+        app,
+        editor,
+        Key::Character("m".into()),
+        Some(Code::KeyM),
+        modifiers,
+    );
+    let _ = app.update(Message::ModifiersChanged(Modifiers::empty()));
+}
+
+// M adds a slice marker at the selection's start, snapped to the nearest rising crossing
+// (9000 -> 9003); Alt+M where it is (9000); each one step named "Add slice marker", undone and
+// redone byte for byte. With no selection the cursor is the place (a click at x 500, frame
+// 13699, where no rising crossing lies within 2 ms: it stays).
+#[test]
+fn p41_m_adds_a_slice_marker_at_the_cursor_snapped_to_a_rising_crossing() {
+    let (mut app, _player, editor) = on_marked("p41_at_markers_stretched.json");
+    send(
+        &mut app,
+        M::Select {
+            from: 9000,
+            to: 9100,
+        },
+    );
+    let before = saved(&app);
+    m_key(&mut app, editor, Modifiers::empty());
+    assert_eq!(slice_markers(&app), [6000, 9003, 12345, 20000]);
+    one_named_step(&mut app, &before, 0, "Add slice marker");
+    let before = saved(&app);
+    m_key(&mut app, editor, Modifiers::ALT);
+    assert_eq!(
+        slice_markers(&app),
+        [6000, 9000, 9003, 12345, 20000],
+        "Alt: not snapped"
+    );
+    one_named_step(&mut app, &before, 1, "Add slice marker");
+    send(&mut app, M::Pressed(500.0));
+    send(&mut app, M::Released(500.0));
+    m_key(&mut app, editor, Modifiers::empty());
+    assert!(
+        slice_markers(&app).contains(&13699),
+        "{:?}",
+        slice_markers(&app)
+    );
+    assert_eq!(marker_notice(&app), None);
+}
+
+// A handle dragged to x 330 lands where a new marker would: frame 9041 snapped to 9048, one
+// step "Move slice marker"; with Alt held at frame 9041 itself. A press let go of where it went
+// down moves nothing and takes no step; a second press soon after on the same handle removes
+// it ("Remove slice marker"), as a right press does.
+#[test]
+fn p41_a_slice_markers_handle_drags_and_a_right_press_or_double_click_removes_it() {
+    let (mut app, _player, _editor) = on_marked("p41_at_markers_stretched.json");
+    let drag = |app: &mut App, marker: u64, to: f32| {
+        send(app, M::MarkerPressed(marker));
+        send(app, M::Dragged(200.0));
+        send(app, M::Dragged(to));
+        send(app, M::Released(to));
+    };
+    let before = saved(&app);
+    drag(&mut app, 12345, 330.0);
+    assert_eq!(slice_markers(&app), [6000, 9048, 20000]);
+    one_named_step(&mut app, &before, 0, "Move slice marker");
+    let before = saved(&app);
+    let _ = app.update(Message::ModifiersChanged(Modifiers::ALT));
+    drag(&mut app, 9048, 330.0);
+    let _ = app.update(Message::ModifiersChanged(Modifiers::empty()));
+    assert_eq!(slice_markers(&app), [6000, 9041, 20000], "Alt: not snapped");
+    one_named_step(&mut app, &before, 1, "Move slice marker");
+    let steps = app.session.history().undo_len();
+    send(&mut app, M::MarkerPressed(6000));
+    send(&mut app, M::Released(100.0));
+    assert_eq!(
+        app.session.history().undo_len(),
+        steps,
+        "a click moves nothing"
+    );
+    let before = saved(&app);
+    send(&mut app, M::MarkerPressed(6000));
+    assert_eq!(
+        slice_markers(&app),
+        [9041, 20000],
+        "a double-click removes it"
+    );
+    one_named_step(&mut app, &before, steps, "Remove slice marker");
+    let before = saved(&app);
+    send(&mut app, M::MarkerRightPressed(20000));
+    assert_eq!(slice_markers(&app), [9041]);
+    one_named_step(&mut app, &before, steps + 1, "Remove slice marker");
+}
+
+// Clear slice markers: every marker gone in one step ("Clear slice markers"), the row's count
+// "No slice markers" after "3 slice markers"; and with none left the button does nothing.
+#[test]
+fn p41_clear_slice_markers_takes_them_all_in_one_step() {
+    let (mut app, _player, _editor) = on_marked("p41_at_markers_stretched.json");
+    assert_eq!(
+        crate::ui::sample_editor::marker_count(slice_markers(&app).len(), None),
+        "3 slice markers"
+    );
+    let before = saved(&app);
+    send(&mut app, M::ClearMarkers);
+    assert!(slice_markers(&app).is_empty());
+    assert_eq!(
+        crate::ui::sample_editor::marker_count(0, None),
+        "No slice markers"
+    );
+    assert_eq!(
+        crate::ui::sample_editor::marker_count(1, None),
+        "1 slice marker"
+    );
+    one_named_step(&mut app, &before, 0, "Clear slice markers");
+    let _ = app.update(Message::Redo);
+    let steps = app.session.history().undo_len();
+    send(&mut app, M::ClearMarkers);
+    assert_eq!(
+        app.session.history().undo_len(),
+        steps,
+        "no step with none to clear"
+    );
+}
+
+// What the engine refuses is said on the marker row and changes nothing: a marker where one
+// is (12000 on p41_marked's ramp), one at the sound's first frame (Alt+M with the cursor at 0;
+// M snaps it to frame 1, where the ramp leaves zero), one more on a sound holding 256
+// (gen_p41's cap_257 case). The next gesture that goes through clears the notice.
+#[test]
+fn p41_a_refused_slice_marker_is_said_on_the_marker_row() {
+    let (mut app, _player, editor) = on_marked("p41_marked.json");
+    let before = saved(&app);
+    m_key(&mut app, editor, Modifiers::ALT);
+    assert_eq!(
+        marker_notice(&app).as_deref(),
+        Some("A slice marker goes inside the sound: not on its first frame or at its end")
+    );
+    send(
+        &mut app,
+        M::Select {
+            from: 12000,
+            to: 13000,
+        },
+    );
+    m_key(&mut app, editor, Modifiers::empty());
+    assert_eq!(
+        marker_notice(&app).as_deref(),
+        Some("A slice marker is there already")
+    );
+    assert_eq!(saved(&app), before, "nothing changed");
+    assert_eq!(app.session.history().undo_len(), 0);
+    send(
+        &mut app,
+        M::Select {
+            from: 15000,
+            to: 16000,
+        },
+    );
+    m_key(&mut app, editor, Modifiers::empty());
+    assert_eq!(
+        slice_markers(&app),
+        [12000, 15000, 30000],
+        "the ramp: no snap"
+    );
+    assert_eq!(marker_notice(&app), None);
+    let answers: Value = serde_json::from_str(
+        &fs::read_to_string(fixtures().join("p41_expected.json")).expect("p41's answers"),
+    )
+    .expect("parses");
+    let full = answers["at_markers"]["cap_257"]["before"]
+        .as_str()
+        .expect("the text");
+    let project = Project::load_json(full).expect("loads");
+    let (mut app, _player, _main) =
+        app_of(project, &fixtures().join("p41_full.json"), Host::offline());
+    let editor = open(&mut app, 1);
+    send(&mut app, M::Select { from: 100, to: 200 });
+    m_key(&mut app, editor, Modifiers::ALT);
+    assert_eq!(
+        marker_notice(&app).as_deref(),
+        Some("A sound holds 256 slice markers at most")
+    );
+    assert_eq!(slice_markers(&app).len(), 256);
+}
+
+// The markers drawn follow every sound edit as the engine carried them (gen_p41's rules, by
+// hand on p41_marked's 12000 and 30000 of 60000 frames): a crop to 6000..54000 takes 6000 off
+// each (6000, 24000 of 48000); a reverse of the whole turns them round (48000 - m: 24000,
+// 42000); a delete of 0..6000 closes up on them (18000, 36000 of 42000). Undo brings each list
+// back.
+#[test]
+fn p41_slice_markers_redraw_as_the_engine_carries_them_through_an_edit() {
+    let (mut app, _player, _editor) = on_marked("p41_marked.json");
+    let drawn = |app: &App| app.shown_markers();
+    assert_eq!(drawn(&app), [12000, 30000]);
+    send(
+        &mut app,
+        M::Select {
+            from: 6000,
+            to: 54000,
+        },
+    );
+    send(&mut app, M::Op(EditorOp::Crop));
+    assert_eq!(
+        (slice_markers(&app), drawn(&app)),
+        (vec![6000, 24000], vec![6000, 24000])
+    );
+    send(&mut app, M::Op(EditorOp::Reverse));
+    assert_eq!(drawn(&app), [24000, 42000]);
+    send(&mut app, M::Select { from: 0, to: 6000 });
+    send(&mut app, M::Op(EditorOp::Delete));
+    assert_eq!(drawn(&app), [18000, 36000]);
+    for want in [[24000, 42000], [6000, 24000], [12000, 30000]] {
+        let _ = app.update(Message::Undo);
+        app.keep_sample_editor();
+        assert_eq!(slice_markers(&app), want);
+    }
+}
+
+// A double-click on the waveform's body selects the whole sound, as before slice markers: no
+// marker, no undo step. On an empty spot of the handle strip it adds one there (x 330, frame
+// 9041, snapped to 9048), one step "Add slice marker"; on a handle, removes it.
+#[test]
+fn p41_a_double_click_selects_all_on_the_body_and_adds_a_marker_in_the_strip() {
+    let (mut app, _player, _editor) = on_marked("p41_at_markers_stretched.json");
+    let before = saved(&app);
+    for _ in 0..2 {
+        send(&mut app, M::Pressed(330.0));
+        send(&mut app, M::Released(330.0));
+    }
+    assert_eq!(selection(&app), Some((0, 24_000)), "the whole sound");
+    assert_eq!(slice_markers(&app), [6000, 12345, 20000], "no marker");
+    assert_eq!(saved(&app), before);
+    assert_eq!(app.session.history().undo_len(), 0, "no step");
+    send(&mut app, M::Pressed(10.0));
+    send(&mut app, M::Released(10.0));
+    for _ in 0..2 {
+        send(&mut app, M::StripPressed(330.0));
+        send(&mut app, M::Released(330.0));
+    }
+    assert_eq!(slice_markers(&app), [6000, 9048, 12345, 20000]);
+    one_named_step(&mut app, &before, 0, "Add slice marker");
+    let before = saved(&app);
+    send(&mut app, M::MarkerPressed(9048));
+    send(&mut app, M::Released(330.0));
+    send(&mut app, M::MarkerPressed(9048));
+    assert_eq!(
+        slice_markers(&app),
+        [6000, 12345, 20000],
+        "a double-click on a handle"
+    );
+    one_named_step(&mut app, &before, 1, "Remove slice marker");
+}
+
+// Over a handle the foot line says what its gestures do; over the strip and the waveform, how
+// to add one.
+
+#[test]
+fn p41_the_foot_line_names_the_slice_marker_gestures() {
+    use crate::ui::sample_editor::EditorPart;
+    let (mut app, _player, _editor) = on_marked("p41_marked.json");
+    app.hints_flag = Some(true);
+    let _ = app.update(Message::Hover(HoverMessage::Over(Hover::SampleEditor(
+        EditorPart::SliceMarker,
+    ))));
+    let words = app.sample_editor_hint();
+    assert!(
+        words.contains("drag moves it") && words.contains("right-click"),
+        "{words}"
+    );
+    let _ = app.update(Message::Hover(HoverMessage::Over(Hover::SampleEditor(
+        EditorPart::Waveform,
+    ))));
+    let words = app.sample_editor_hint();
+    assert!(
+        words.contains("double-click or Ctrl+A selects it all"),
+        "{words}"
+    );
+    assert!(
+        words.contains("M adds a slice marker at the cursor"),
+        "{words}"
+    );
+    let _ = app.update(Message::Hover(HoverMessage::Over(Hover::SampleEditor(
+        EditorPart::MarkerStrip,
+    ))));
+    let words = app.sample_editor_hint();
+    assert!(words.contains("double-click adds one here"), "{words}");
+}
+
+// ---------- Find hits ----------
+
+fn p42() -> Value {
+    let text = fs::read_to_string(fixtures().join("p42_expected.json")).expect("the answers");
+    serde_json::from_str(&text).expect("parses")
+}
+
+fn frames_of(value: &Value) -> Vec<u64> {
+    value
+        .as_array()
+        .expect("frames")
+        .iter()
+        .map(|frame| frame.as_u64().expect("a frame"))
+        .collect()
+}
+
+/// gen_p42's clicks on an audio clip, its sound swapped for `sound` (a gen_p42 or gen_p39
+/// file), in the editor with its sound and its block energies made.
+fn on_hits(sound: &str) -> (App, Player, window::Id) {
+    let path = fixtures().join("p42_clicks_audio.json");
+    let mut project = project_file::open(&path).expect("opens").project;
+    project
+        .channels
+        .get_mut(&ChannelId(1))
+        .expect("channel 1")
+        .sample = PathBuf::from(sound);
+    let (mut app, player, _main) = app_of(project, &path, Host::offline());
+    let editor = open(&mut app, 1);
+    assert!(app.editor_ready(), "the sound is made");
+    assert!(app.hits_ready(), "Find hits can run");
+    (app, player, editor)
+}
+
+/// The found slice markers and their sensitivity as the document holds them.
+fn found(app: &App) -> Option<(u8, Vec<u64>)> {
+    let channel = app.sample_editor_on().expect("open");
+    let edits = &app.session.project().channels[&channel].edits;
+    edits
+        .found_hits
+        .as_ref()
+        .map(|found| (found.sensitivity, found.frames.clone()))
+}
+
+// Find hits at the slider's 50 places the found markers gen_p42 states for the sound, one step
+// named "Find hits", undone to the bytes; the hand-placed markers stay as they are.
+#[test]
+fn p42_find_hits_places_the_found_markers_as_one_step() {
+    let want = p42();
+    let (mut app, _player, _editor) = on_hits("p42_sound/graded.wav");
+    send(&mut app, M::AddMarker);
+    let hand = slice_markers(&app);
+    let before = saved(&app);
+    let steps = app.session.history().undo_len();
+    send(&mut app, M::FindHits);
+    let at50 = frames_of(&want["detect"]["graded"]["at"]["50"]["slice_markers"]);
+    let reach = want["reach"].as_u64().expect("reach");
+    let kept: Vec<u64> = at50
+        .iter()
+        .copied()
+        .filter(|&frame| hand.iter().all(|&h| h.abs_diff(frame) > reach))
+        .collect();
+    assert_eq!(found(&app), Some((50, kept)));
+    assert_eq!(slice_markers(&app), hand, "the hand's own stay");
+    one_named_step(&mut app, &before, steps, "Find hits");
+}
+
+// The slider previews the hits its value finds while it is dragged (pressed), the document and
+// the history untouched; its release finds them as one step, and one undo gives back the found
+// markers and the sensitivity before the drag, byte for byte.
+#[test]
+fn p42_the_sensitivity_slider_previews_and_commits_one_step_a_drag() {
+    let want = p42();
+    let at = |s: &str| frames_of(&want["detect"]["graded"]["at"][s]["slice_markers"]);
+    let (mut app, _player, editor) = on_hits("p42_sound/graded.wav");
+    send(&mut app, M::FindHits);
+    let before = saved(&app);
+    let steps = app.session.history().undo_len();
+    send(&mut app, M::SensitivityPressed);
+    for value in [60, 80, 100] {
+        send(&mut app, M::Sensitivity(value));
+        assert_eq!(saved(&app), before, "a preview changes no document");
+        assert_eq!(app.session.history().undo_len(), steps, "and takes no step");
+    }
+    assert_eq!(app.shown_found(), at("100"), "the preview drawn");
+    assert_eq!(app.shown_markers(), at("100"));
+    send(&mut app, M::SensitivityReleased);
+    assert_eq!(found(&app), Some((100, at("100"))));
+    one_named_step(&mut app, &before, steps, "Find hits");
+    let _ = app.update(Message::Undo);
+    assert_eq!(
+        found(&app),
+        Some((50, at("50"))),
+        "undone to the drag's start"
+    );
+    // Esc lets a drag go unkept.
+    send(&mut app, M::SensitivityPressed);
+    send(&mut app, M::Sensitivity(0));
+    let _ = app.update(Message::Escape(editor));
+    send(&mut app, M::SensitivityReleased);
+    assert_eq!(found(&app), Some((50, at("50"))));
+}
+
+// A change no press holds (the arrow keys or Ctrl+wheel over the slider, which no release
+// follows) finds the hits at once, one "Find hits" step a change: nothing is left drawn that the
+// document does not hold.
+#[test]
+fn p42_a_sensitivity_change_without_a_press_is_found_at_once() {
+    let want = p42();
+    let at = |s: &str| frames_of(&want["detect"]["graded"]["at"][s]["slice_markers"]);
+    let (mut app, _player, _editor) = on_hits("p42_sound/graded.wav");
+    send(&mut app, M::FindHits);
+    for value in [75, 100] {
+        let before = saved(&app);
+        let steps = app.session.history().undo_len();
+        send(&mut app, M::Sensitivity(value));
+        assert_eq!(found(&app), Some((value, at(&value.to_string()))));
+        assert_eq!(app.shown_found(), at(&value.to_string()), "drawn as held");
+        one_named_step(&mut app, &before, steps, "Find hits");
+    }
+}
+
+// Esc during a drag lets it go unkept for good: the moves after it preview nothing and the
+// release finds nothing.
+#[test]
+fn p42_escape_lets_a_slider_drag_go_until_its_release() {
+    let want = p42();
+    let at50 = frames_of(&want["detect"]["graded"]["at"]["50"]["slice_markers"]);
+    let (mut app, _player, editor) = on_hits("p42_sound/graded.wav");
+    send(&mut app, M::FindHits);
+    let (before, steps) = (saved(&app), app.session.history().undo_len());
+    send(&mut app, M::SensitivityPressed);
+    send(&mut app, M::Sensitivity(0));
+    let _ = app.update(Message::Escape(editor));
+    assert_eq!(app.shown_found(), at50, "the document's drawn again");
+    send(&mut app, M::Sensitivity(5));
+    assert_eq!(app.shown_found(), at50, "a move after Esc previews nothing");
+    send(&mut app, M::SensitivityReleased);
+    assert_eq!(found(&app), Some((50, at50)));
+    assert_eq!(
+        (saved(&app), app.session.history().undo_len()),
+        (before, steps)
+    );
+    assert!(
+        app.sample_editor.is_some(),
+        "one Esc: the drag went, not the window"
+    );
+    // The next drag previews again.
+    send(&mut app, M::SensitivityPressed);
+    send(&mut app, M::Sensitivity(100));
+    send(&mut app, M::SensitivityReleased);
+    assert_eq!(found(&app).map(|f| f.0), Some(100));
+}
+
+// Whatever the slider's messages, once no press holds it the found markers drawn are the
+// document's: 3000 seeded messages of presses, moves, releases, Esc in a drag, Find hits and
+// ticks.
+#[test]
+fn p42_with_no_press_held_the_drawn_found_markers_are_the_documents() {
+    let (mut app, _player, editor) = on_hits("p42_sound/graded.wav");
+    let mut seed: u64 = 0x2026_1125;
+    let mut next = |below: u64| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) % below
+    };
+    let (mut held, mut escaped) = (false, false);
+    for round in 0..3000 {
+        let value = u8::try_from(next(101)).expect("fits");
+        let pick = next(5);
+        let what = match (held, pick) {
+            (false, 0) => {
+                held = true;
+                escaped = false;
+                M::SensitivityPressed
+            }
+            (false, 1) => M::FindHits,
+            (false, 2) => M::Tick,
+            (true, 0) => {
+                held = false;
+                M::SensitivityReleased
+            }
+            (true, 1) if !escaped => {
+                escaped = true;
+                let _ = app.update(Message::Escape(editor));
+                M::Tick
+            }
+            _ => M::Sensitivity(value),
+        };
+        send(&mut app, what.clone());
+        if !held {
+            let document = found(&app).map(|f| f.1).unwrap_or_default();
+            assert_eq!(app.shown_found(), document, "round {round}: {what:?}");
+        }
+    }
+}
+
+// The slider in the editor's own window, through iced's widgets: Ctrl+wheel over it (no press,
+// no release) finds the hits at once; a drag on it previews, nothing kept, until the release,
+// past its end, finds them as one step.
+#[test]
+fn p42_the_slider_in_its_window_tells_a_drag_from_a_wheel() {
+    use crate::ui::sample_editor::{MARKS_SPACING, SENSITIVITY_WIDTH};
+    use iced::mouse::{self, Button, Cursor};
+    let want = p42();
+    let at = |s: &str| frames_of(&want["detect"]["graded"]["at"][s]["slice_markers"]);
+    let (mut app, _player, editor) = on_hits("p42_sound/graded.wav");
+    send(&mut app, M::Sensitivity(74));
+    let dump = super::super::layout_dump::dump(
+        app.view_window(editor),
+        WINDOW_SIZE,
+        crate::zoom::Zoom::DEFAULT,
+        1.0,
+    );
+    let values: Vec<&Value> = dump["texts"]
+        .as_array()
+        .expect("texts")
+        .iter()
+        .filter(|text| text["text"] == "74")
+        .collect();
+    assert_eq!(values.len(), 1, "the slider's value, once");
+    let number = |key: &str| values[0][key].as_f64().expect("a number") as f32;
+    // The slider ends MARKS_SPACING left of its value's box, SENSITIVITY_WIDTH long.
+    let left = number("x") - MARKS_SPACING - SENSITIVITY_WIDTH;
+    let y = number("y") + number("height") / 2.0;
+    let mut widgets = Window::pop_out(&app, editor, WINDOW_SIZE);
+    let wheel = |widgets: &mut Window, app: &mut App| {
+        widgets.hold(app, Modifiers::CTRL);
+        let published = widgets.wheel(app, Point::new(left + SENSITIVITY_WIDTH / 2.0, y), 1.0);
+        widgets.hold(app, Modifiers::empty());
+        published
+    };
+    let (before, steps) = (saved(&app), app.session.history().undo_len());
+    let published = wheel(&mut widgets, &mut app);
+    assert!(
+        published
+            .iter()
+            .any(|m| matches!(m, Message::SampleEditor(M::Sensitivity(75)))),
+        "{published:?}"
+    );
+    assert_eq!(found(&app), Some((75, at("75"))));
+    assert_eq!(app.shown_found(), at("75"));
+    one_named_step(&mut app, &before, steps, "Find hits");
+    let (before, steps) = (saved(&app), app.session.history().undo_len());
+    let press = |widgets: &mut Window, app: &mut App, event, x: f32| {
+        widgets.mouse(app, event, Cursor::Available(Point::new(x, y)))
+    };
+    let mut published = press(
+        &mut widgets,
+        &mut app,
+        mouse::Event::ButtonPressed(Button::Left),
+        left + SENSITIVITY_WIDTH / 2.0,
+    );
+    let past = left + SENSITIVITY_WIDTH + 20.0;
+    let to = Point::new(past, y);
+    published.extend(press(
+        &mut widgets,
+        &mut app,
+        mouse::Event::CursorMoved { position: to },
+        past,
+    ));
+    assert_eq!(app.shown_found(), at("100"), "the drag's preview");
+    assert_eq!(
+        (saved(&app), app.session.history().undo_len()),
+        (before.clone(), steps),
+        "nothing kept yet"
+    );
+    published.extend(press(
+        &mut widgets,
+        &mut app,
+        mouse::Event::ButtonReleased(Button::Left),
+        past,
+    ));
+    // The hover messages around them aside: the press first, the release last.
+    let slider: Vec<&Message> = published
+        .iter()
+        .filter(|m| matches!(m, Message::SampleEditor(_)))
+        .collect();
+    assert!(
+        matches!(
+            slider.first(),
+            Some(Message::SampleEditor(M::SensitivityPressed))
+        ),
+        "{published:?}"
+    );
+    assert!(
+        matches!(
+            slider.last(),
+            Some(Message::SampleEditor(M::SensitivityReleased))
+        ),
+        "{published:?}"
+    );
+    assert_eq!(found(&app), Some((100, at("100"))));
+    one_named_step(&mut app, &before, steps, "Find hits");
+}
+
+// A found marker dragged becomes a hand-placed one, one step ("Move slice marker"); removing
+// one takes it from the found list; Clear found hits keeps the hand's and Clear slice markers
+// takes both, each one step.
+#[test]
+fn p42_a_found_marker_dragged_becomes_your_own_and_the_clears_take_their_lists() {
+    let (mut app, _player, _editor) = on_hits("p42_sound/graded.wav");
+    send(&mut app, M::Sensitivity(100));
+    send(&mut app, M::SensitivityReleased);
+    let (_, all) = found(&app).expect("found");
+    let (moved, removed) = (all[1], all[2]);
+    let before = saved(&app);
+    let steps = app.session.history().undo_len();
+    send(&mut app, M::MarkerPressed(moved));
+    send(&mut app, M::Dragged(200.0));
+    send(&mut app, M::Dragged(400.0));
+    assert!(
+        !app.shown_found().contains(&moved),
+        "the held one is drawn as your own"
+    );
+    send(&mut app, M::Released(400.0));
+    let mine = slice_markers(&app);
+    assert_eq!(mine.len(), 1, "now a hand-placed marker");
+    assert!(!found(&app).expect("found").1.contains(&moved));
+    assert!(!found(&app).expect("found").1.contains(&mine[0]));
+    one_named_step(&mut app, &before, steps, "Move slice marker");
+    let before = saved(&app);
+    send(&mut app, M::MarkerRightPressed(removed));
+    assert!(!found(&app).expect("found").1.contains(&removed));
+    one_named_step(&mut app, &before, steps + 1, "Remove slice marker");
+    let before = saved(&app);
+    send(&mut app, M::ClearFoundHits);
+    assert_eq!((found(&app), slice_markers(&app)), (None, mine.clone()));
+    one_named_step(&mut app, &before, steps + 2, "Clear found hits");
+    let before = saved(&app);
+    send(&mut app, M::ClearMarkers);
+    assert_eq!((found(&app), slice_markers(&app)), (None, Vec::new()));
+    one_named_step(&mut app, &before, steps + 3, "Clear slice markers");
+}
+
+// No hits: no markers, the sensitivity kept so the slider shows, and the row says what to try.
+#[test]
+fn p42_find_hits_on_silence_says_what_to_try() {
+    let (mut app, _player, _editor) = on_hits("p42_sound/silence.wav");
+    send(&mut app, M::FindHits);
+    assert_eq!(found(&app), Some((50, Vec::new())));
+    assert_eq!(
+        marker_notice(&app).as_deref(),
+        Some("No hits found at 50: raise the sensitivity for softer ones, or place slice markers by hand")
+    );
+}
+
+// While the sound's block energies are made on the worker, Find hits waits (the row says so, and
+// its press does nothing); once they land it runs.
+#[test]
+fn p42_find_hits_waits_for_the_sounds_energies() {
+    use crate::app::MediaMessage;
+    use std::time::{Duration, Instant};
+    let path = fixtures().join("p42_clicks_audio.json");
+    let project = project_file::open(&path).expect("opens").project;
+    let (mut app, _player, _main) = app_of(project, &path, Host::offline());
+    app.host.background = true;
+    let _ = open(&mut app, 1);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !app.editor_ready() {
+        assert!(Instant::now() < deadline, "the sound never came");
+        std::thread::sleep(Duration::from_millis(5));
+        let _ = app.update(Message::Media(MediaMessage::Tick));
+        send(&mut app, M::Tick);
+    }
+    if app.editor_energies().is_none() {
+        assert_eq!(
+            crate::ui::sample_editor::find_words(true),
+            "Reading the sound\u{2026}"
+        );
+        let before = saved(&app);
+        send(&mut app, M::FindHits);
+        assert_eq!(saved(&app), before, "nothing yet");
+    }
+    while app.editor_energies().is_none() {
+        assert!(Instant::now() < deadline, "the energies never came");
+        std::thread::sleep(Duration::from_millis(5));
+        send(&mut app, M::Tick);
+    }
+    send(&mut app, M::FindHits);
+    assert!(found(&app).is_some_and(|(_, frames)| !frames.is_empty()));
+}
+
+// Find hits on gen_p39's clicks on an audio clip, then Split at markers on the playlist: the
+// pieces start at the ticks gen_p42 states (at or just before each click).
+#[test]
+fn p42_find_hits_then_split_at_markers_cuts_at_each_click() {
+    let want = &p42()["split"];
+    let (mut app, _player, _editor) = on_hits("p39_sound/clicks.wav");
+    send(&mut app, M::FindHits);
+    assert_eq!(
+        found(&app).map(|(_, frames)| frames),
+        Some(frames_of(&want["slice_markers"]))
+    );
+    app.panels.playlist = true;
+    app.arranger.selection = [ClipId(1)].into_iter().collect();
+    let _ = app.update(Message::SplitAtMarkers);
+    let mut starts: Vec<i64> = app
+        .session
+        .project()
+        .playlist
+        .clips
+        .values()
+        .map(|clip| clip.start.0)
+        .collect();
+    starts.sort_unstable();
+    let mut cuts: Vec<i64> = want["cuts"][0][1]
+        .as_array()
+        .expect("cuts")
+        .iter()
+        .map(|tick| tick.as_i64().expect("a tick"))
+        .collect();
+    cuts.insert(0, 0);
+    assert_eq!(starts, cuts, "{:?}", app.notice);
+}
+
+/// gen_p43's Slice to keys case `name`: its document before, the editor on its channel (from its
+/// clip when it has one), and its case.
+fn on_slices(name: &str) -> (App, Player, Value) {
+    let text = fs::read_to_string(fixtures().join("p43_expected.json")).expect("the answers");
+    let answers: Value = serde_json::from_str(&text).expect("parses");
+    let case = answers["slice_to_keys"][name].clone();
+    let (mut app, player, _main) = app_on(case["before"].as_str().expect("before"));
+    match case["clip"].as_u64() {
+        Some(clip) => app.open_sample_editor_on_clip(ClipId(clip as u32)),
+        None => app.open_sample_editor(ChannelId(1)),
+    }
+    assert!(app.editor_ready(), "the sound is made");
+    (app, player, case)
+}
+
+// Known answer 7 through the window: Slice to keys on the sampler, and on the audio clip the
+// editor was opened from (the pattern's clip on the first track below with room, a track added
+// when there is none), gives gen_p43's document by hand, one step "Slice to keys" that one undo
+// takes back byte for byte; the new channel and its pattern are selected, so the keys and
+// pattern mode play them. 65 slices and none are refused on the marker row, no step taken.
+#[test]
+fn p43_slice_to_keys_through_the_window_gives_the_generators_documents() {
+    for name in ["sampler", "clip", "full"] {
+        let (mut app, _player, case) = on_slices(name);
+        let before = saved(&app);
+        send(&mut app, M::SliceToKeys);
+        let after = fs::read_to_string(fixtures().join(case["after"].as_str().expect("after")))
+            .expect("the document");
+        assert_eq!(saved(&app) + "\n", after, "{name}");
+        assert_eq!(app.selected_channel, Some(ChannelId(2)), "{name}");
+        assert_eq!(
+            app.pattern,
+            Some(dawsome_engine::project::PatternId(2)),
+            "{name}"
+        );
+        one_named_step(&mut app, &before, 0, "Slice to keys");
+    }
+    for name in ["too_many", "none"] {
+        let (mut app, _player, case) = on_slices(name);
+        let before = saved(&app);
+        send(&mut app, M::SliceToKeys);
+        assert_eq!(saved(&app), before, "{name}");
+        assert_eq!(app.session.history().undo_len(), 0, "{name}");
+        assert_eq!(
+            marker_notice(&app).as_deref(),
+            case["refused"].as_str(),
+            "{name}"
+        );
+    }
+}
+
+// Recheck risk 1 through the app's own commit path: an edit that changes nothing of the slices
+// (a track added) recompiles without making the zones again; a slice marker dragged in the
+// editor (one "Move slice marker" step) makes them anew, and so does its undo.
+#[test]
+fn p43_a_marker_moved_in_the_editor_makes_the_zones_anew_and_an_unrelated_edit_does_not() {
+    let (mut app, _player, _editor) = on_marked("p43_marked.json");
+    let made = app.session.slices_made();
+    assert!(made >= 1, "the keyed slices were made");
+    let plans = app.session.plans_sent();
+    let track = app.session.project().playlist.next_track_id;
+    app.commit(Edit::AddTrack {
+        id: track,
+        name: format!("Track {}", track.0),
+    });
+    assert!(app.session.plans_sent() > plans, "a plan was sent");
+    assert_eq!(app.session.slices_made(), made, "the same zones");
+    let _ = app.update(Message::ModifiersChanged(Modifiers::ALT));
+    send(&mut app, M::MarkerPressed(9600));
+    send(&mut app, M::Dragged(200.0));
+    send(&mut app, M::Dragged(300.0));
+    send(&mut app, M::Released(300.0));
+    let _ = app.update(Message::ModifiersChanged(Modifiers::empty()));
+    assert_eq!(app.session.history().undo_name(), Some("Move slice marker"));
+    assert_ne!(slice_markers(&app), [4800, 9600, 14400]);
+    assert_eq!(app.session.slices_made(), made + 1, "made anew");
+    let _ = app.update(Message::Undo);
+    assert_eq!(slice_markers(&app), [4800, 9600, 14400]);
+    assert_eq!(
+        app.session.slices_made(),
+        made + 2,
+        "and again for the undo"
+    );
+}
+
+// Play to end, shown on a sampler playing its slices: lit sets "to_end" and turns the cut off,
+// one step "Play to end"; off again gives "keys" with the cut back. On another sampler the row
+// shows none, and the message changes nothing.
+#[test]
+fn p43_play_to_end_switches_the_mode_and_the_cut_in_one_step() {
+    let (mut app, _player, _editor) = on_marked("p43_keys.json");
+    let sound = |app: &App| app.session.project().channels[&ChannelId(1)].sound;
+    let before = saved(&app);
+    send(&mut app, M::PlayToEnd(true));
+    assert_eq!(
+        sound(&app).slices,
+        dawsome_engine::project::SliceMode::ToEnd
+    );
+    assert!(!sound(&app).cut_itself);
+    one_named_step(&mut app, &before, 0, "Play to end");
+    send(&mut app, M::PlayToEnd(false));
+    assert_eq!(sound(&app).slices, dawsome_engine::project::SliceMode::Keys);
+    assert!(sound(&app).cut_itself);
+    assert_eq!(saved(&app), before);
+    let (mut plain, _player, _editor) = on_marked("p30_undo.json");
+    let before = saved(&plain);
+    send(&mut plain, M::PlayToEnd(true));
+    assert_eq!(saved(&plain), before, "not a keyed-slice sampler");
+}
+
+// Known answer "new_file" through the Library's door: a Library sound let go of on a keyed-slice
+// sampler's header gives gen_p43's document (its markers gone with the old file, the slices off
+// with them, the cut kept, version 5), one step "Replace sound" that one undo takes back.
+#[test]
+fn p43_a_library_sound_on_a_keyed_sampler_turns_its_slices_off_in_the_same_step() {
+    let text = fs::read_to_string(fixtures().join("p43_expected.json")).expect("the answers");
+    let answers: Value = serde_json::from_str(&text).expect("parses");
+    let case = &answers["new_file"];
+    let (mut app, _player, _main) = app_on(case["before"].as_str().expect("before"));
+    let before = saved(&app);
+    let path = case["sample"].as_str().expect("sample");
+    app.replace_sound(
+        ChannelId(1),
+        dawsome_engine::project::SoundSource::sampler(path),
+        "short",
+    );
+    assert_eq!(saved(&app), case["after"].as_str().expect("after"));
+    one_named_step(&mut app, &before, 0, "Replace sound");
+}
+
+// Slices on keys, lit on a keyed-slice sampler: off gives the whole sound on every key again
+// (slices off, the cut as the user has it, the markers kept), one step "Slices on keys", and
+// Play to end leaves the row while Slices on keys stays, unlit; on again gives "keys". Off from
+// Play to end keeps its cut off. A sampler with no slice marker shows no Slices on keys.
+#[test]
+fn p43_slices_on_keys_turns_the_mode_off_and_on_in_one_step() {
+    use dawsome_engine::project::SliceMode;
+    let (mut app, _player, _editor) = on_marked("p43_keys.json");
+    let row = |app: &App| {
+        let row = app.slices_row().expect("a row");
+        (row.on_keys, row.to_end)
+    };
+    let sound = |app: &App| app.session.project().channels[&ChannelId(1)].sound;
+    assert_eq!(row(&app), (Some(true), Some(false)));
+    let before = saved(&app);
+    send(&mut app, M::SlicesOnKeys(false));
+    assert_eq!(sound(&app).slices, SliceMode::Off);
+    assert!(sound(&app).cut_itself, "the cut as it was");
+    assert_eq!(slice_markers(&app), [4800, 9600, 14400]);
+    assert_eq!(row(&app), (Some(false), None));
+    one_named_step(&mut app, &before, 0, "Slices on keys");
+    send(&mut app, M::SlicesOnKeys(true));
+    assert_eq!(sound(&app).slices, SliceMode::Keys);
+    assert_eq!(saved(&app), before);
+    send(&mut app, M::PlayToEnd(true));
+    send(&mut app, M::SlicesOnKeys(false));
+    assert_eq!(sound(&app).slices, SliceMode::Off);
+    assert!(!sound(&app).cut_itself, "Play to end's cut kept off");
+    let (plain, _player, _editor) = on_marked("p30_undo.json");
+    assert!(slice_markers(&plain).is_empty());
+    assert_eq!(plain.slices_row().expect("a row").on_keys, None);
+}
+
+// Review suspicion 2: the marker row counts the slices as Slice to keys makes them (the
+// engine's `slice_starts`): a marker at or past the sound's end (its file shortened on disk)
+// is no slice, so markers 4800, 9600, 14400 and 30000 on the stairs' 19200 frames show 4 (not
+// 1 + 4), and Slice to keys makes 4 notes.
+#[test]
+fn p43_the_row_counts_the_slices_slice_to_keys_makes() {
+    let (mut app, _player, _main) = app_on("p43_marked.json");
+    let mut edits = app.session.project().channels[&ChannelId(1)].edits.clone();
+    edits.markers.push(30000);
+    app.commit(Edit::SetChannelEdits {
+        channel: ChannelId(1),
+        edits,
+    });
+    assert!(app.error.is_none(), "{:?}", app.error);
+    open(&mut app, 1);
+    assert!(app.editor_ready(), "the sound is made");
+    assert_eq!(app.slices_row().expect("a row").slices, 4);
+    send(&mut app, M::SliceToKeys);
+    let pattern = &app.session.project().patterns[&dawsome_engine::project::PatternId(2)];
+    assert_eq!(pattern.notes.len(), 4);
 }

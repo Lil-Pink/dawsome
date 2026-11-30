@@ -1300,8 +1300,8 @@ mod tests {
         }
     }
 
-    /// A raw key event of the master keyboard (device 3) from XTEST's keyboard (9), as this
-    /// desk's Xwayland 24.1.14 sent them on 2026-11-10 (the XInput extension's opcode 131).
+    /// A raw key event of the master keyboard (device 3) from XTEST's keyboard (9), as
+    /// Xwayland 24.1.14 sent them (the XInput extension's opcode 131).
     fn raw_event(pressed: bool, keycode: u32, time: u32) -> Event {
         let event = xinput::RawKeyPressEvent {
             response_type: x11rb::protocol::xproto::GE_GENERIC_EVENT,
@@ -1374,8 +1374,8 @@ mod tests {
         }
     }
 
-    // The order this desk's X server sent a key in while our window had the focus (2026-11-10,
-    // Right, keycode 114, one press and release at time 30519221): the raw press, then the key
+    // The order Xwayland 24.1.14 sent a key in while our window had the focus (Right, keycode
+    // 114, one press and release at time 30519221): the raw press, then the key
     // event to our window, then the same for the release. The GUI test interface's shape (its
     // window takes no keys): each key event came to ours and is the key, plugin_focused false;
     // the raw twins say nothing. The focus leaving (Nonlinear 3) ends the keys. Surge XT's shape

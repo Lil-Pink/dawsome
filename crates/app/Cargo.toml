@@ -38,6 +38,9 @@ png = "0.18"
 # Resamples the engine's output to the device's rate when the device cannot play the project's.
 # Default features only: the optional `log` feature allocates, and the callback must not.
 rubato = "5.1"
+# The Meters window's spectrum: a real FFT of 4096 points, planned once as the window opens. The
+# same 3.5 rubato builds on, so it adds no crate.
+realfft = "3.5"
 # MIDI input ports through the ALSA sequencer on Linux and WinMM on Windows. Default features:
 # `jack` would replace ALSA at build time, and JACK clients reach the sequencer through the sound
 # server's MIDI bridge anyway; `winrt` would replace WinMM, which every Windows has.

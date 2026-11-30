@@ -2,12 +2,14 @@
 //! instrument window's): which frames the waveform shows across its width ([`View`]: the frame
 //! at its left edge and the frames a pixel holds), frame and x one from the other, the zoom
 //! around the pointer, the scroll of a wheel notch and of the scroll bar, the view fitted to a
-//! selection, the selection a drag makes, and the ruler and lanes the waveform is cut into.
+//! selection, the selection a drag makes, the ruler and lanes the waveform is cut into, and
+//! where a slice marker's line and handle are drawn and which handle a press is on.
 //! The window's canvas and the app read it alike, so a press lands on the frame it is drawn
 //! over.
 
 use std::time::Duration;
 
+use crate::ui::playlist_layout::{FADE_HANDLE_HOT, FADE_HANDLE_REACH, HANDLE_RING};
 use crate::ui::scroll::Span;
 
 /// The most pixels a frame takes: the zoom's near end.
@@ -24,6 +26,21 @@ pub const PEAKS_FROM: f64 = 256.0;
 pub const DOT_PIXELS: f64 = 8.0;
 /// How far a selection's edge looks for a zero crossing: 10 ms.
 pub const SNAP_MILLIS: u64 = 10;
+/// The frames a new slice marker looks for a rising zero crossing within at a rate (2 ms, the
+/// declick's length): the engine's, which Find hits snaps by too.
+pub use dawsome_engine::dsp::edits::marker_snap_reach;
+/// The centre of a slice marker's handle, under the ruler at the lanes' top: a disc in the
+/// accent on the ground's ring, as the playlist's fade handles are, the hot one clear of the
+/// ruler. Why there and not on the ruler: the ruler's times and the clip's bracket hold it.
+pub const MARKER_HANDLE_Y: f32 = RULER_HEIGHT + FADE_HANDLE_HOT / 2.0 + HANDLE_RING + 1.0;
+/// The handle strip: the band under the ruler the handles sit in, as tall as a hot handle with
+/// a pixel clear above and below. A double-click on an empty spot of it adds a slice marker
+/// there; under it, the waveform's body keeps its own double-click (the whole sound selected).
+pub const MARKER_STRIP: f32 = 2.0 * (MARKER_HANDLE_Y - RULER_HEIGHT);
+/// A slice marker's line is dashed, so it reads as neither a selection's edge nor Play's
+/// position (both whole lines): dashes this long, this far apart.
+pub const MARKER_DASH: f32 = 3.0;
+pub const MARKER_GAP: f32 = 3.0;
 /// A press let go of within this many pixels of where it went down is a click: the cursor goes
 /// there. Further, it is a drag: a selection.
 pub const CLICK_TRAVEL: f32 = 3.0;
@@ -313,6 +330,62 @@ pub fn snap_reach(rate: u32) -> u64 {
     u64::from(rate) * SNAP_MILLIS / 1000
 }
 
+/// Where slice marker `frame` (a boundary, as an edge is) is drawn across `view`: its x, while
+/// it is in view (both ends of the width in).
+pub fn marker_x(view: &View, frame: u64) -> Option<f32> {
+    let x = view.x_of(frame as f64);
+    (0.0..=view.width.max(0.0)).contains(&x).then_some(x)
+}
+
+/// The slice marker of `markers` whose handle the point (`x`, `y`) of the waveform is on: within
+/// the hot disc and its ring of the handle's centre, the nearest; none anywhere else. A handle
+/// wins over what lies under it (a selection's edge, the cursor, Play's position): none of
+/// those takes a press of its own, a press there selects, so the handle is the one thing a
+/// press there can mean other than a selection.
+pub fn marker_at(view: &View, markers: &[u64], x: f32, y: f32) -> Option<u64> {
+    markers
+        .iter()
+        .filter_map(|&marker| {
+            let distance = (marker_x(view, marker)? - x).hypot(MARKER_HANDLE_Y - y);
+            (distance <= FADE_HANDLE_REACH).then_some((distance, marker))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, marker)| marker)
+}
+
+/// Whether y `y` of the waveform is in the handle strip ([`MARKER_STRIP`] under the ruler).
+pub fn in_marker_strip(y: f32) -> bool {
+    (RULER_HEIGHT..RULER_HEIGHT + MARKER_STRIP).contains(&y)
+}
+
+/// The dashes of a slice marker's line from `top` down to `bottom`: each one's top and length,
+/// the last cut at `bottom`.
+pub fn marker_dashes(top: f32, bottom: f32) -> Vec<(f32, f32)> {
+    let mut dashes = Vec::new();
+    let mut at = top;
+    while at < bottom {
+        dashes.push((at, MARKER_DASH.min(bottom - at)));
+        at += MARKER_DASH + MARKER_GAP;
+    }
+    dashes
+}
+
+/// `markers` (frames of a sound `frames` long) as the editor draws them, the one held by a drag
+/// at `from` shown at `to` instead: those strictly inside the sound, sorted, each once.
+pub fn shown_markers(markers: &[u64], held: Option<(u64, u64)>, frames: u64) -> Vec<u64> {
+    let mut shown: Vec<u64> = markers
+        .iter()
+        .map(|&marker| match held {
+            Some((from, to)) if marker == from => to,
+            _ => marker,
+        })
+        .filter(|&marker| 0 < marker && marker < frames)
+        .collect();
+    shown.sort_unstable();
+    shown.dedup();
+    shown
+}
+
 /// The lanes under the ruler of a waveform `height` tall for `sides` sides (1 or 2), left over
 /// right: each one's top and height.
 pub fn lanes(height: f32, sides: u8) -> Vec<(f32, f32)> {
@@ -352,6 +425,74 @@ mod tests {
     // under x 200, so the view starts at 12000 - 200 * 30 = 6000; again in, 15 and
     // 12000 - 3000 = 9000. Out from the fit stays the fit. Ten notches in from 60 reach
     // 60 / 1024 = 0.0586, under the least 1/16: the zoom stops at 16 px a frame.
+    // A slice marker's x is where its frame's edge is drawn at any zoom and scroll: the whole
+    // sound of 8000 frames across 800 px puts frame 4000 at 400 and frame 8000 on the right
+    // edge (in view); zoomed in 4 times around x 200 (frame 2000 stays under it) frame 2000 is
+    // at 200 and frame 4000 at 1000, past the width (out of view); scrolled to start at frame
+    // 2500, frame 2500 is at 0 (in view) and 2499 is not. A press finds a handle within its hot
+    // disc and ring of its centre (6.5 px), the nearer of two, and nothing below it in the lane.
+    #[test]
+    fn a_slice_markers_x_follows_the_view_and_a_press_finds_its_handle() {
+        let fit = View::fit(8000, 800.0);
+        assert_eq!(marker_x(&fit, 4000), Some(400.0));
+        assert_eq!(marker_x(&fit, 8000), Some(800.0));
+        assert_eq!(marker_x(&fit, 0), Some(0.0));
+        let zoomed = fit.zoomed(200.0, true).zoomed(200.0, true);
+        assert_eq!(zoomed.per_px, 2.5);
+        assert_eq!(marker_x(&zoomed, 2000), Some(200.0));
+        assert_eq!(marker_x(&zoomed, 4000), None, "x 1000: past the width");
+        let scrolled = zoomed.scrolled_to(2500.0);
+        assert_eq!(marker_x(&scrolled, 2500), Some(0.0));
+        assert_eq!(marker_x(&scrolled, 2499), None);
+        assert_eq!(
+            scrolled.edge_at(marker_x(&scrolled, 3000).expect("in view")),
+            3000
+        );
+        let markers = [4000, 4040];
+        // The ruler's 18, the hot disc's radius 5.5, its ring 1 and a pixel clear.
+        assert_eq!(MARKER_HANDLE_Y, 25.5);
+        assert_eq!(FADE_HANDLE_REACH, 6.5);
+        assert_eq!(
+            marker_at(&fit, &markers, 400.0, MARKER_HANDLE_Y),
+            Some(4000)
+        );
+        assert_eq!(
+            marker_at(&fit, &markers, 403.5, MARKER_HANDLE_Y),
+            Some(4040),
+            "nearer"
+        );
+        assert_eq!(
+            marker_at(&fit, &markers, 400.0, MARKER_HANDLE_Y + 6.5),
+            Some(4000)
+        );
+        assert_eq!(
+            marker_at(&fit, &markers, 400.0, MARKER_HANDLE_Y + 7.0),
+            None
+        );
+        assert_eq!(
+            marker_at(&fit, &markers, 400.0, 120.0),
+            None,
+            "the lane selects"
+        );
+        // The strip: 15 px from the ruler's foot (18) to 33, the handle's centre in its middle.
+        assert_eq!(MARKER_STRIP, 15.0);
+        assert!(!in_marker_strip(17.9) && in_marker_strip(18.0) && in_marker_strip(32.9));
+        assert!(!in_marker_strip(33.0), "below it the waveform's body");
+        assert_eq!(marker_at(&zoomed, &markers, 1000.0, MARKER_HANDLE_Y), None);
+        // Dashes of 3 every 6 from 40 to 50: 40, 46 and the last cut to 2.
+        assert_eq!(marker_dashes(40.0, 50.0), [(40.0, 3.0), (46.0, 3.0)]);
+        assert_eq!(marker_dashes(40.0, 48.0), [(40.0, 3.0), (46.0, 2.0)]);
+        assert_eq!(marker_snap_reach(48_000), 96);
+        assert_eq!(marker_snap_reach(44_100), 88);
+        // A drag shows its marker where it is held; a list outside the sound shows its inside.
+        assert_eq!(
+            shown_markers(&[10, 30, 50], Some((30, 60)), 100),
+            [10, 50, 60]
+        );
+        assert_eq!(shown_markers(&[10, 30], Some((30, 10)), 100), [10]);
+        assert_eq!(shown_markers(&[0, 10, 100, 120], None, 100), [10]);
+    }
+
     #[test]
     fn a_ctrl_wheel_notch_zooms_around_the_pointer() {
         let fit = View::fit(48_000, 800.0);

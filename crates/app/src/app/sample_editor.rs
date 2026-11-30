@@ -16,6 +16,29 @@
 //! its channel gone and another document close it too. Keys typed in it do what they do in the
 //! main window, but for its own: Delete deletes the selection, Ctrl+A selects the whole sound,
 //! Space plays the selection ([`crate::keys::Scope::SampleEditor`]).
+//!
+//! Slice markers: M adds one at the cursor (Play's position while Play plays, else the
+//! selection's start, else where the last click put the cursor), a double-click on an empty spot
+//! of the handle strip under the ruler one there (on the waveform's body a double-click still
+//! selects the whole sound); a drag of its handle moves it, a right press or a double-click on the handle
+//! removes it, Clear slice markers removes them all. Each is one undo step of the channel's
+//! list, named for what it did. While Snap to zero is lit, a marker placed or moved lands on the
+//! nearest rising zero crossing within 2 ms ([`dawsome_engine::dsp::edits::MARKER_SNAP_MILLIS`]), Alt keeping it
+//! where it is. A refusal (a marker there already, none at the sound's first frame, 256 held)
+//! is said on the window's marker row, never in a dialog. The markers drawn are the channel's
+//! list as the document holds it, so a crop, a delete or a reverse redraws them as the engine
+//! carried them.
+//!
+//! Find hits places slice markers where the sound's hits are, as one step ("Find hits"): the
+//! onset rule's block energies of the sound shown are made once on a worker of the editor's
+//! (keyed by its file and ops; the button says so and stays dim until they are), and the hits
+//! for a sensitivity are picked from them on the window's thread, each snapped to a rising zero
+//! crossing within 2 ms. The sensitivity slider, shown once hits were found, previews the hits
+//! its value finds as a drag moves it (the document untouched) and finds them as one step on
+//! release (Esc lets the drag go unkept); a change the arrow keys or Ctrl+wheel make over it,
+//! which no release follows, finds them at once, one step a change.
+//! Found markers are drawn dimmer; a drag of one keeps it as a hand-placed one, and the marker
+//! edits, Clear slice markers and Split at markers read both lists.
 
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
@@ -23,10 +46,16 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use dawsome_engine::dsp::sampler::SampleBuffer;
-use dawsome_engine::edit::{sound_edits, EditError};
-use dawsome_engine::project::{ChannelId, ClipId, ClipItem, SoundEdits, SoundOp, EDIT_GAIN_RANGE};
+use dawsome_engine::edit::slices;
+use dawsome_engine::edit::sound_edits::{self, Found};
+use dawsome_engine::edit::{Edit, EditError};
+use dawsome_engine::project::{
+    ChannelId, ChannelKind, ClipId, ClipItem, SliceMode, Sound, SoundEdits, SoundOp,
+    DEFAULT_SENSITIVITY, EDIT_GAIN_RANGE, MAX_SLICE_MARKERS,
+};
 use dawsome_engine::source::MemorySource;
 use dawsome_engine::time::{self, Ticks};
+use dawsome_media::onsets::{self, Energies};
 use iced::widget::{container, space};
 use iced::{window, Element, Fill, Size, Task};
 
@@ -34,7 +63,7 @@ use super::editor_sound::{part_of, EditorSound};
 use super::files::{blocking, joinable};
 use super::instrument::pop_out_level;
 use super::{App, Message, WindowChange};
-use crate::args::EditorOn;
+use crate::args::{EditorAtStart, EditorOn};
 use crate::desktop::{self, PopOut};
 use crate::settings::WindowPlace;
 use crate::ui::hint::{self, Hover};
@@ -89,6 +118,63 @@ pub(super) struct SampleEditor {
     /// A selection asked for before the sound was made (`--sample-editor-select`), shown fitted
     /// once it is.
     pending: Option<(u64, u64)>,
+    /// A slice marker's handle held: the drag under way.
+    marker: Option<MarkerDrag>,
+    /// The last press on a handle let go of where it went down: when, and on which marker, for
+    /// a double-click.
+    handle_click: Option<(Instant, u64)>,
+    /// What the last slice marker gesture was refused for, on the marker row until the next.
+    pub notice: Option<String>,
+    /// The onset rule's block energies of the sound shown, once made, and the file and list they
+    /// were made of: what Find hits picks the hits from.
+    energies: Option<SoundEnergies>,
+    /// The sensitivity slider's drag: the value it is at and the found slice markers that value
+    /// gives, drawn in place of the document's until its release finds them as one step.
+    preview: Option<(u8, Found)>,
+    /// The sensitivity slider held down (its own press, reported by `ui::held`): what tells a
+    /// drag's change, which previews, from one the arrow keys or Ctrl+wheel make, which no
+    /// release follows and so is found at once.
+    slider: Option<SliderDrag>,
+}
+
+/// The sensitivity slider held down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SliderDrag {
+    /// Its changes preview; the release finds the hits at the last one.
+    Previewing,
+    /// Esc let the drag go unkept: its changes pass unheard until the release, which finds
+    /// nothing (iced's slider keeps dragging until then).
+    Cancelled,
+}
+
+/// The block energies of a sound (`file` through `edits`).
+#[derive(Debug)]
+struct SoundEnergies {
+    file: PathBuf,
+    edits: SoundEdits,
+    energies: Arc<Energies>,
+}
+
+/// Block energies made on a worker, and the sound they were made of.
+type Read = (PathBuf, SoundEdits, Energies);
+
+/// The hits at a sensitivity on the editor's sound, as Find hits takes them: its channel, each
+/// hit's snapped frame and strength, and the sound's frames.
+struct Hits {
+    channel: ChannelId,
+    snapped: Vec<(u64, f64)>,
+    frames: u64,
+}
+
+/// A slice marker's handle held on the waveform.
+#[derive(Debug, Clone, Copy)]
+struct MarkerDrag {
+    /// The marker's frame when pressed, and where the drag holds it now.
+    from: u64,
+    to: u64,
+    /// The press's x, and whether the drag has left it.
+    x: Option<f32>,
+    moved: bool,
 }
 
 /// A press held on the waveform.
@@ -175,6 +261,10 @@ pub(super) struct EditorWindow {
     /// Save as new file…'s writes on workers, which the app's quit waits for (the editor
     /// open or not): a write cut short leaves its temporary file in the samples folder.
     saves: Vec<JoinHandle<()>>,
+    /// The sound whose block energies a worker makes, and where they come back: one at a time,
+    /// as sounds are made.
+    reading: Option<(PathBuf, SoundEdits)>,
+    read: (mpsc::Sender<Read>, mpsc::Receiver<Read>),
 }
 
 impl EditorWindow {
@@ -190,6 +280,8 @@ impl EditorWindow {
             caches: Caches::default(),
             copies: 0,
             saves: Vec::new(),
+            reading: None,
+            read: mpsc::channel(),
         }
     }
 }
@@ -231,6 +323,12 @@ impl App {
             audition: None,
             busy: None,
             pending: None,
+            marker: None,
+            handle_click: None,
+            notice: None,
+            energies: None,
+            preview: None,
+            slider: None,
         });
         self.keep_sample_editor();
     }
@@ -313,7 +411,17 @@ impl App {
         let Some(open) = &mut self.sample_editor else {
             return;
         };
-        if open.press.take().is_some() || open.gain_held {
+        let sliding = open.slider == Some(SliderDrag::Previewing);
+        if sliding {
+            open.slider = Some(SliderDrag::Cancelled);
+            open.preview = None;
+        }
+        if sliding
+            || open.marker.take().is_some()
+            || open.press.take().is_some()
+            || open.preview.take().is_some()
+            || open.gain_held
+        {
             open.gain_held = false;
             open.gain_from = None;
             open.gain = 0;
@@ -327,10 +435,20 @@ impl App {
         self.sample_editor.as_ref().map(|open| open.channel)
     }
 
-    /// The sound the editor shows follows its channel after every edit: closed when the channel
-    /// went or plays no file now; one op more applied where the frames are; anything else (an
-    /// undo, a revert, another file) made again from the file.
+    /// The sound the editor shows follows its channel after every edit ([`follow_editor_sound`]),
+    /// and its block energies follow the sound ([`read_editor_energies`]).
+    ///
+    /// [`follow_editor_sound`]: Self::follow_editor_sound
+    /// [`read_editor_energies`]: Self::read_editor_energies
     pub(super) fn keep_sample_editor(&mut self) {
+        self.follow_editor_sound();
+        self.read_editor_energies();
+    }
+
+    /// The sound the editor shows follows its channel: closed when the channel went or plays no
+    /// file now; one op more applied where the frames are; anything else (an undo, a revert,
+    /// another file) made again from the file.
+    fn follow_editor_sound(&mut self) {
         let Some(channel) = self.sample_editor_on() else {
             return;
         };
@@ -444,6 +562,161 @@ impl App {
         if first {
             self.show_clip_window();
         }
+        self.read_editor_energies();
+    }
+
+    /// Asks for the block energies of the sound the editor shows, once it is its channel's as
+    /// it is now and they are not made of it yet, on a worker while the window runs (one at a
+    /// time, the next asked for when one lands). A run without a window (tests, scripted shots)
+    /// makes them when Find hits first needs them ([`energies_now`](Self::energies_now)), so
+    /// opening the editor holds its sound and its peaks alone, as it always has.
+    fn read_editor_energies(&mut self) {
+        if !self.host.background {
+            return;
+        }
+        let Some(open) = &self.sample_editor else {
+            return;
+        };
+        let Some(channel) = self.session.project().channels.get(&open.channel) else {
+            return;
+        };
+        let Some(sound) = open.sound.as_ref().filter(|sound| {
+            sound.holds(&channel.sample, &channel.edits) && sound.problem.is_none()
+        }) else {
+            return;
+        };
+        let key = (sound.file.clone(), sound.edits.clone());
+        let made = open
+            .energies
+            .as_ref()
+            .is_some_and(|made| made.file == key.0 && made.edits == key.1);
+        if made || self.editor.reading.as_ref() == Some(&key) {
+            return;
+        }
+        let (samples, sides) = (sound.shared(), sound.sides());
+        if self.editor.reading.is_some() {
+            return;
+        }
+        let done = self.editor.read.0.clone();
+        let asked = key.clone();
+        let spawned = std::thread::Builder::new()
+            .name("dawsome-find-hits".into())
+            .spawn(move || {
+                let energies = Energies::of_samples(&samples, sides);
+                let _ = done.send((asked.0, asked.1, energies));
+            });
+        if spawned.is_ok() {
+            self.editor.reading = Some(key);
+        }
+    }
+
+    /// Block energies made: kept while the editor shows the sound they were made of.
+    fn take_energies(&mut self, (file, edits, energies): Read) {
+        let Some(open) = &mut self.sample_editor else {
+            return;
+        };
+        if open
+            .sound
+            .as_ref()
+            .is_some_and(|sound| sound.file == file && sound.edits == edits)
+        {
+            open.energies = Some(SoundEnergies {
+                file,
+                edits,
+                energies: Arc::new(energies),
+            });
+        }
+    }
+
+    /// The block energies of the sound the editor shows, while they are made of it as it is now.
+    fn editor_energies(&self) -> Option<Arc<Energies>> {
+        if !self.editor_ready() {
+            return None;
+        }
+        let open = self.sample_editor.as_ref()?;
+        let sound = open.sound.as_ref()?;
+        let made = open.energies.as_ref()?;
+        (made.file == sound.file && made.edits == sound.edits).then(|| Arc::clone(&made.energies))
+    }
+
+    /// The block energies of the sound the editor shows: those made, else (in a run without a
+    /// window, which makes no worker's) made now; none while a worker makes them.
+    fn energies_now(&mut self) -> Option<Arc<Energies>> {
+        if let Some(made) = self.editor_energies() {
+            return Some(made);
+        }
+        if self.host.background || !self.editor_ready() {
+            return None;
+        }
+        let sound = self.sample_editor.as_ref()?.sound.as_ref()?;
+        let energies = Energies::of_samples(sound.samples(), sound.sides());
+        let read = (sound.file.clone(), sound.edits.clone(), energies);
+        self.take_energies(read);
+        self.editor_energies()
+    }
+
+    /// Whether Find hits can run: the sound shown is its channel's as it is now and its block
+    /// energies are made, or can be made at once (a run without a window).
+    fn hits_ready(&self) -> bool {
+        self.editor_energies().is_some() || (!self.host.background && self.editor_ready())
+    }
+
+    /// The found slice markers the hits at `sensitivity` make on the editor's sound, its
+    /// hand-placed markers standing (each hit snapped to a rising zero crossing within 2 ms);
+    /// none while its block energies are not made. What the slider previews and Find hits finds.
+    fn hits_at(&mut self, sensitivity: u8) -> Option<Hits> {
+        let energies = self.energies_now()?;
+        let (channel, frames) = self.marker_frames()?;
+        let sound = self.sample_editor.as_ref()?.sound.as_ref()?;
+        let reach = sample_view::marker_snap_reach(self.session.project().sample_rate);
+        let hits = energies.pick(onsets::rise_at(sensitivity));
+        let snapped = onsets::snapped(&hits, sound.samples(), sound.sides(), reach);
+        Some(Hits {
+            channel,
+            snapped,
+            frames,
+        })
+    }
+
+    /// Find hits at `sensitivity`: one step, "Find hits", the found slice markers replaced by
+    /// those its hits make, the hand-placed ones untouched; the marker row says when none were
+    /// found or the cap kept the strongest.
+    fn find_hits(&mut self, sensitivity: u8) {
+        self.with_editor(|open| open.preview = None);
+        let Some(hits) = self.hits_at(sensitivity) else {
+            return;
+        };
+        let project = self.session.project();
+        let Hits {
+            channel,
+            snapped,
+            frames,
+        } = hits;
+        match sound_edits::find_hits(project, channel, sensitivity, snapped, frames) {
+            Ok((step, found)) => {
+                self.commit_as(step, "Find hits");
+                self.with_editor(|open| open.notice = ui::found_notice(&found, sensitivity));
+            }
+            Err(refused) => {
+                let words = marker_refusal(&refused);
+                self.with_editor(|open| open.notice = Some(words));
+            }
+        }
+    }
+
+    /// The sensitivity slider moved to `sensitivity`: the found slice markers it gives drawn in
+    /// place of the document's, which stays as it is until the release.
+    fn preview_hits(&mut self, sensitivity: u8) {
+        let Some(hits) = self.hits_at(sensitivity) else {
+            return;
+        };
+        let hand = &self.session.project().channels[&hits.channel].edits.markers;
+        let rate = self.session.project().sample_rate;
+        let found = sound_edits::found_markers(hits.snapped, hand, rate, hits.frames);
+        self.with_editor(|open| {
+            open.notice = ui::found_notice(&found, sensitivity);
+            open.preview = Some((sensitivity, found));
+        });
     }
 
     /// Whether the editor shows its channel's sound as it is now: what its ops need.
@@ -495,7 +768,8 @@ impl App {
             return Task::none();
         }
         match message {
-            SampleEditorMessage::Pressed(x) => self.editor_pressed(x),
+            SampleEditorMessage::Pressed(x) => self.editor_pressed(x, false),
+            SampleEditorMessage::StripPressed(x) => self.editor_pressed(x, true),
             SampleEditorMessage::Dragged(x) => self.editor_dragged(x),
             SampleEditorMessage::Released(x) => self.editor_released(x),
             SampleEditorMessage::Wheel { x, across, up } => self.editor_wheel(x, across, up),
@@ -553,8 +827,328 @@ impl App {
             SampleEditorMessage::Select { from, to } => self.select_in_editor(from, to),
             SampleEditorMessage::Tick | SampleEditorMessage::Saved(_) => {}
             SampleEditorMessage::Copied { token, part } => self.copied_for_play(token, part),
+            SampleEditorMessage::MarkerPressed(marker) => self.marker_pressed(marker),
+            SampleEditorMessage::MarkerRightPressed(marker) => self.remove_marker(marker),
+            SampleEditorMessage::AddMarker => {
+                if let Some(frame) = self.marker_cursor() {
+                    self.add_marker(frame);
+                }
+            }
+            SampleEditorMessage::ClearMarkers => {
+                let Some(channel) = self.sample_editor_on() else {
+                    return Task::none();
+                };
+                let step = sound_edits::clear_markers(self.session.project(), channel);
+                self.commit_marker_step(step, "Clear slice markers");
+            }
+            SampleEditorMessage::FindHits => {
+                let sensitivity = self.found_sensitivity().unwrap_or(DEFAULT_SENSITIVITY);
+                self.find_hits(sensitivity);
+            }
+            SampleEditorMessage::SensitivityPressed => {
+                self.with_editor(|open| open.slider = Some(SliderDrag::Previewing));
+            }
+            SampleEditorMessage::Sensitivity(sensitivity) => {
+                match self.sample_editor.as_ref().and_then(|open| open.slider) {
+                    Some(SliderDrag::Previewing) => self.preview_hits(sensitivity),
+                    Some(SliderDrag::Cancelled) => {}
+                    // No press held: the arrow keys or Ctrl+wheel, which no release follows.
+                    None => self.find_hits(sensitivity),
+                }
+            }
+            SampleEditorMessage::SensitivityReleased => {
+                let Some(open) = self.sample_editor.as_mut() else {
+                    return Task::none();
+                };
+                let drag = open.slider.take();
+                let preview = open.preview.take();
+                if let (Some(SliderDrag::Previewing), Some((sensitivity, _))) = (drag, preview) {
+                    self.find_hits(sensitivity);
+                }
+            }
+            SampleEditorMessage::ClearFoundHits => {
+                let Some(channel) = self.sample_editor_on() else {
+                    return Task::none();
+                };
+                let step = sound_edits::clear_found_hits(self.session.project(), channel);
+                self.commit_marker_step(step, "Clear found hits");
+            }
+            SampleEditorMessage::SliceToKeys => self.slice_to_keys(),
+            SampleEditorMessage::PlayToEnd(on) => self.play_to_end(on),
+            SampleEditorMessage::SlicesOnKeys(on) => self.slices_on_keys(on),
         }
         Task::none()
+    }
+
+    /// Slice to keys on the editor's sound: a new sampler "<name> slices" playing its slices
+    /// from keys (slice 1 on C5 up), one at a time, and a pattern of them in order, placed under
+    /// the clip the editor was opened from; one step, "Slice to keys". The new channel and
+    /// pattern are selected, so the keys and pattern mode play them. A refusal (no slice marker,
+    /// more than 64 slices) is said on the marker row.
+    fn slice_to_keys(&mut self) {
+        let Some((channel, frames)) = self.marker_frames() else {
+            return;
+        };
+        let clip = self.sample_editor.as_ref().and_then(|open| open.clip);
+        let project = self.session.project();
+        let added = project.next_channel_id;
+        let pattern = project.next_pattern_id();
+        let state = self.session.state();
+        match slices::slice_to_keys(project, channel, frames, clip) {
+            Ok(step) => {
+                self.with_editor(|open| open.notice = None);
+                self.commit_as(step, "Slice to keys");
+                if self.session.state() != state {
+                    self.select_channel(added);
+                    if let Some(pattern) = pattern {
+                        self.select_pattern(pattern);
+                    }
+                }
+            }
+            Err(refused) => {
+                let words = refused.to_string();
+                self.with_editor(|open| open.notice = Some(words));
+            }
+        }
+    }
+
+    /// Slices on keys on the editor's sampler: off, its keys play the whole sound at a speed from
+    /// the key again (its markers kept); on, slice i on key 60 + i, each to the next marker. The
+    /// cut ("One note at a time") stays as the user has it either way. One step, "Slices on
+    /// keys".
+    fn slices_on_keys(&mut self, on: bool) {
+        let Some(channel) = self.sample_editor_on() else {
+            return;
+        };
+        let Some(shown) = self.session.project().channels.get(&channel) else {
+            return;
+        };
+        if shown.kind != ChannelKind::Sampler || shown.sound.slices.is_on() == on {
+            return;
+        }
+        let sound = Sound {
+            slices: if on { SliceMode::Keys } else { SliceMode::Off },
+            ..shown.sound
+        };
+        self.commit_as(Edit::SetChannelSound { channel, sound }, "Slices on keys");
+    }
+
+    /// Play to end on the editor's sampler while it plays its slices from keys: on, each slice
+    /// plays on to the sound's end and slices sound together (cut itself off); off, each to the
+    /// next marker, one at a time (cut itself on). One step, "Play to end".
+    fn play_to_end(&mut self, on: bool) {
+        let Some(channel) = self.sample_editor_on() else {
+            return;
+        };
+        let Some(shown) = self.session.project().channels.get(&channel) else {
+            return;
+        };
+        if !shown.sound.slices.is_on() {
+            return;
+        }
+        let sound = Sound {
+            slices: if on {
+                SliceMode::ToEnd
+            } else {
+                SliceMode::Keys
+            },
+            cut_itself: !on,
+            ..shown.sound
+        };
+        self.commit_as(Edit::SetChannelSound { channel, sound }, "Play to end");
+    }
+
+    /// Where M puts a slice marker: Play's position while Play plays, else the selection's
+    /// start, else the cursor (where the last click put it), snapped as a new marker is.
+    fn marker_cursor(&self) -> Option<u64> {
+        let open = self.sample_editor.as_ref()?;
+        let at = self
+            .audition_position()
+            .or(open.selection.map(|part| part.from))
+            .unwrap_or(open.cursor);
+        self.marker_snapped(at)
+    }
+
+    /// `frame` moved to the nearest rising zero crossing within 2 ms while Snap to zero is lit
+    /// and Alt is not held; none while the editor shows no sound.
+    fn marker_snapped(&self, frame: u64) -> Option<u64> {
+        let sound = self.sample_editor.as_ref()?.sound.as_ref()?;
+        if !self.settings.snap_to_zero() || self.modifiers.alt() {
+            return Some(frame);
+        }
+        let reach = sample_view::marker_snap_reach(self.session.project().sample_rate);
+        Some(sound.snap_marker(frame, reach))
+    }
+
+    /// The frames of the editor's sound, while it shows its channel's as it is now: what a
+    /// marker edit checks a frame against.
+    fn marker_frames(&self) -> Option<(ChannelId, u64)> {
+        if !self.editor_ready() {
+            return None;
+        }
+        let open = self.sample_editor.as_ref()?;
+        Some((open.channel, open.sound.as_ref()?.frames()))
+    }
+
+    /// A slice marker at `frame`: one step, "Add slice marker".
+    fn add_marker(&mut self, frame: u64) {
+        let Some((channel, frames)) = self.marker_frames() else {
+            return;
+        };
+        let step = sound_edits::add_marker(self.session.project(), channel, frame, frames);
+        self.commit_marker_step(step, "Add slice marker");
+    }
+
+    /// The slice marker at `marker` taken away: one step, "Remove slice marker".
+    fn remove_marker(&mut self, marker: u64) {
+        let Some(channel) = self.sample_editor_on() else {
+            return;
+        };
+        self.with_editor(|open| open.marker = None);
+        let step = sound_edits::remove_marker(self.session.project(), channel, marker);
+        self.commit_marker_step(step, "Remove slice marker");
+    }
+
+    /// A left press on the handle of the slice marker at `marker`: a second one soon after on
+    /// the same marker removes it, else a drag of it begins.
+    fn marker_pressed(&mut self, marker: u64) {
+        let now = Instant::now();
+        let Some(open) = &mut self.sample_editor else {
+            return;
+        };
+        open.press = None;
+        let double = open.handle_click.take().is_some_and(|(when, clicked)| {
+            clicked == marker && now.duration_since(when) < sample_view::DOUBLE_CLICK
+        });
+        if double {
+            self.remove_marker(marker);
+            return;
+        }
+        open.marker = Some(MarkerDrag {
+            from: marker,
+            to: marker,
+            x: None,
+            moved: false,
+        });
+    }
+
+    /// The held handle's drag at `x`: the marker where the edge under `x` snaps (as a new one
+    /// does), once the drag has left the press by more than a click's travel.
+    fn marker_dragged(&mut self, x: f32) {
+        let Some(open) = self.sample_editor.as_ref() else {
+            return;
+        };
+        let to = self.marker_snapped(open.view.edge_at(x));
+        let Some(drag) = self
+            .sample_editor
+            .as_mut()
+            .and_then(|open| open.marker.as_mut())
+        else {
+            return;
+        };
+        let from = *drag.x.get_or_insert(x);
+        drag.moved |= (x - from).abs() > sample_view::CLICK_TRAVEL;
+        if let (true, Some(to)) = (drag.moved, to) {
+            drag.to = to;
+        }
+    }
+
+    /// The held handle let go of at `x`: the marker moved, one step ("Move slice marker"), or
+    /// for a press that did not move, the click a double-click is counted from.
+    fn marker_released(&mut self, x: f32) {
+        self.marker_dragged(x);
+        let Some(drag) = self
+            .sample_editor
+            .as_mut()
+            .and_then(|open| open.marker.take())
+        else {
+            return;
+        };
+        if !drag.moved {
+            self.with_editor(|open| open.handle_click = Some((Instant::now(), drag.from)));
+            return;
+        }
+        let Some((channel, frames)) = self.marker_frames() else {
+            return;
+        };
+        if drag.to == drag.from {
+            return;
+        }
+        let project = self.session.project();
+        let step = sound_edits::move_marker(project, channel, drag.from, drag.to, frames);
+        self.commit_marker_step(step, "Move slice marker");
+    }
+
+    /// A slice marker edit: one undo step named `name`, the marker row's notice cleared; or why
+    /// the engine refused it, on the marker row.
+    fn commit_marker_step(&mut self, step: Result<Edit, EditError>, name: &'static str) {
+        match step {
+            Ok(step) => {
+                self.with_editor(|open| open.notice = None);
+                self.commit_as(step, name);
+            }
+            Err(refused) => {
+                let words = marker_refusal(&refused);
+                self.with_editor(|open| open.notice = Some(words));
+            }
+        }
+    }
+
+    /// The sensitivity of what Find hits found on the editor's sound, while it has run.
+    fn found_sensitivity(&self) -> Option<u8> {
+        let open = self.sample_editor.as_ref()?;
+        let channel = self.session.project().channels.get(&open.channel)?;
+        channel
+            .edits
+            .found_hits
+            .as_ref()
+            .map(|found| found.sensitivity)
+    }
+
+    /// The found slice markers as drawn: the slider's preview while it is dragged, else the
+    /// document's, less the one a drag holds (which becomes a hand-placed one on release).
+    fn shown_found(&self) -> Vec<u64> {
+        let Some(open) = &self.sample_editor else {
+            return Vec::new();
+        };
+        let Some(channel) = self.session.project().channels.get(&open.channel) else {
+            return Vec::new();
+        };
+        let found = match &open.preview {
+            Some((_, preview)) => preview.frames.as_slice(),
+            None => channel.edits.found_frames(),
+        };
+        let held = open.marker.map(|drag| drag.from);
+        found
+            .iter()
+            .copied()
+            .filter(|&frame| Some(frame) != held)
+            .collect()
+    }
+
+    /// The slice markers the editor draws: its channel's, placed by hand and found (the
+    /// slider's preview in place of the found ones while it is dragged), the one a drag holds
+    /// where it is held, those inside the sound shown.
+    fn shown_markers(&self) -> Vec<u64> {
+        let Some(open) = &self.sample_editor else {
+            return Vec::new();
+        };
+        let (Some(channel), Some(sound)) = (
+            self.session.project().channels.get(&open.channel),
+            open.sound.as_ref(),
+        ) else {
+            return Vec::new();
+        };
+        let all = match &open.preview {
+            Some((_, preview)) => {
+                let mut all = channel.edits.markers.clone();
+                all.extend_from_slice(&preview.frames);
+                all
+            }
+            None => channel.edits.slice_markers(),
+        };
+        let held = open.marker.map(|drag| (drag.from, drag.to));
+        sample_view::shown_markers(&all, held, sound.frames())
     }
 
     /// Runs `change` on the open editor.
@@ -596,7 +1190,10 @@ impl App {
         Some(sound.snap(edge, reach))
     }
 
-    fn editor_pressed(&mut self, x: f32) {
+    /// A left press on the waveform at `x`, in the handle strip under the ruler when `strip`:
+    /// a click sets the cursor, a drag selects; a double-click selects the whole sound, or in the
+    /// strip adds a slice marker there.
+    fn editor_pressed(&mut self, x: f32, strip: bool) {
         let now = Instant::now();
         let shift = self.modifiers.shift();
         let Some(edge) = self.editor_edge(x) else {
@@ -605,6 +1202,8 @@ impl App {
         let Some(open) = &mut self.sample_editor else {
             return;
         };
+        open.notice = None;
+        open.handle_click = None;
         let double = !shift
             && open.click.is_some_and(|(when, at)| {
                 now.duration_since(when) < sample_view::DOUBLE_CLICK
@@ -613,7 +1212,14 @@ impl App {
         if double {
             open.click = None;
             open.press = None;
-            self.select_whole_sound();
+            if strip {
+                let at = open.view.edge_at(x);
+                if let Some(frame) = self.marker_snapped(at) {
+                    self.add_marker(frame);
+                }
+            } else {
+                self.select_whole_sound();
+            }
             return;
         }
         let anchor = match (shift, open.selection) {
@@ -635,6 +1241,14 @@ impl App {
     }
 
     fn editor_dragged(&mut self, x: f32) {
+        if self
+            .sample_editor
+            .as_ref()
+            .is_some_and(|open| open.marker.is_some())
+        {
+            self.marker_dragged(x);
+            return;
+        }
         let edge = self.editor_edge(x);
         let Some(open) = &mut self.sample_editor else {
             return;
@@ -651,6 +1265,14 @@ impl App {
     }
 
     fn editor_released(&mut self, x: f32) {
+        if self
+            .sample_editor
+            .as_ref()
+            .is_some_and(|open| open.marker.is_some())
+        {
+            self.marker_released(x);
+            return;
+        }
         self.editor_dragged(x);
         let Some(open) = &mut self.sample_editor else {
             return;
@@ -1037,15 +1659,22 @@ impl App {
             self.editor.building = None;
             self.install_editor_sound(&build, sound);
         }
+        let read: Vec<Read> = self.editor.read.1.try_iter().collect();
+        for energies in read {
+            self.editor.reading = None;
+            self.take_energies(energies);
+            self.read_editor_energies();
+        }
         if self.audition_position().is_none() {
             self.with_editor(|open| open.audition = None);
         }
     }
 
-    /// Whether the editor's timer runs: while Play plays, or while a sound is being made, the
-    /// editor open or not.
+    /// Whether the editor's timer runs: while Play plays, or while a sound or its block energies
+    /// are being made, the editor open or not.
     pub(super) fn editor_ticks(&self) -> bool {
         self.editor.building.is_some()
+            || self.editor.reading.is_some()
             || self
                 .sample_editor
                 .as_ref()
@@ -1221,6 +1850,55 @@ impl App {
             size: self.sample_editor_size(),
             hint: self.sample_editor_hint(),
             caches: &self.editor.caches,
+            markers: self.shown_markers(),
+            found: self.shown_found(),
+            hot_marker: open.marker.map(|drag| drag.to),
+            notice: open.notice.as_deref(),
+            hits: ui::HitsRow {
+                hand: channel.edits.markers.len(),
+                found: match &open.preview {
+                    Some((_, preview)) => Some(preview.frames.len()),
+                    None => channel
+                        .edits
+                        .found_hits
+                        .as_ref()
+                        .map(|found| found.frames.len()),
+                },
+                sensitivity: open
+                    .preview
+                    .as_ref()
+                    .map(|(sensitivity, _)| *sensitivity)
+                    .or_else(|| self.found_sensitivity())
+                    .unwrap_or(DEFAULT_SENSITIVITY),
+                ready: self.hits_ready(),
+                reading: self.editor_ready() && !self.hits_ready(),
+            },
+            slices: self.slices_row().unwrap_or(ui::SlicesRow {
+                slices: 1,
+                on_keys: None,
+                whole_read: false,
+                to_end: None,
+            }),
+        })
+    }
+
+    /// What the marker row shows of the editor's sound's slices: as many as Slice to keys makes
+    /// (the engine's `slice_starts`: 0 and the markers strictly inside the edited sound, once it
+    /// is made); on a sampler with slice markers or playing its slices, Slices on keys and
+    /// whether it is lit (it stays, unlit, to turn them on again), dim while off on a sampler
+    /// that reads its whole sound backwards or from a start; Play to end while they are on.
+    pub(super) fn slices_row(&self) -> Option<ui::SlicesRow> {
+        let open = self.sample_editor.as_ref()?;
+        let channel = self.session.project().channels.get(&open.channel)?;
+        let frames = open.sound.as_ref().map_or(u64::MAX, |sound| sound.frames());
+        let markers = channel.edits.slice_markers();
+        let mode = channel.sound.slices;
+        let toggles = channel.kind == ChannelKind::Sampler && (mode.is_on() || !markers.is_empty());
+        Some(ui::SlicesRow {
+            slices: slices::slice_starts(&markers, frames).len(),
+            on_keys: toggles.then_some(mode.is_on()),
+            whole_read: channel.sound.reverse || channel.sound.start != 0.0,
+            to_end: mode.is_on().then_some(mode == SliceMode::ToEnd),
         })
     }
 
@@ -1254,11 +1932,11 @@ impl App {
     /// `--open-sample-editor`: the editor opened on a channel at start, or as a double press
     /// on an audio clip opens it, frames `select` of its sound selected (and fitted, unless the
     /// clip's window shows) once it is made; the run fails when the channel plays no file or there is no such audio clip.
-    pub fn open_sample_editor_at_start(
-        &mut self,
-        on: EditorOn,
-        select: Option<(u64, u64)>,
-    ) -> Task<Message> {
+    pub fn open_sample_editor_at_start(&mut self, editor: EditorAtStart) -> Task<Message> {
+        let EditorAtStart { on, select, size } = editor;
+        if let Some(size) = size {
+            self.editor.place = WindowPlace::of(size, None);
+        }
         // As the doors into it open it.
         let refused = match on {
             EditorOn::Channel(channel) => {
@@ -1285,6 +1963,22 @@ impl App {
             });
         }
         Task::none()
+    }
+}
+
+/// The marker row's words for a slice marker edit the engine refused.
+fn marker_refusal(refused: &EditError) -> String {
+    match refused {
+        EditError::MarkerExists { .. } => "A slice marker is there already".to_owned(),
+        EditError::MarkerOutOfRange { .. } => {
+            "A slice marker goes inside the sound: not on its first frame or at its end".to_owned()
+        }
+        EditError::TooManyMarkers { .. } => {
+            format!("A sound holds {MAX_SLICE_MARKERS} slice markers at most")
+        }
+        EditError::NoMarker { .. } => "That slice marker is gone already".to_owned(),
+        EditError::NothingToChange => "Nothing to change".to_owned(),
+        other => other.to_string(),
     }
 }
 

@@ -11,6 +11,9 @@
 //! to frame, so any split of a render into blocks gives the same bits. The exponentials (gain in decibels, tuning in cents, the
 //! release curve) come from [`crate::dsp::exp2`], which uses only + − × ÷, so they are the
 //! same bits on every platform and a Python generator can reproduce them exactly.
+//!
+//! A sampler whose keys play its sound's slices is an instrument too ([`Instrument::slices`]):
+//! one one-shot zone per slice, each fading out over its last frames by its read position.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
@@ -53,6 +56,14 @@ pub struct Zone {
     /// In frames.
     attack: u64,
     release: u64,
+    /// Read positions before its end it fades out over, to 0 past its last frame: a slice's
+    /// own declick ([`Instrument::slices`]). 0 for every zone a set builds, whose bits it leaves
+    /// alone.
+    fade_out: u64,
+    /// Its gain follows a note's velocity as a sampler's voice does ([`Shape::velocity_level`]:
+    /// the velocity itself at the velocity setting 1), not by the set's (b/127)² curve: a
+    /// slice's. False for every zone a set builds.
+    linear_velocity: bool,
     sequence: Option<Sequence>,
 }
 
@@ -90,6 +101,12 @@ pub struct ZoneSample {
     /// speed, its points as written.
     pub at_file_rate: bool,
 }
+
+/// The most slices a sampler plays from keys: keys 60 to 123.
+pub const SLICE_KEYS: usize = 64;
+
+/// The key slice 0 plays on.
+pub const FIRST_SLICE_KEY: u8 = 60;
 
 /// An instrument: its zones in the order its file lists them. Cloning shares them.
 #[derive(Debug, Clone, Default)]
@@ -138,6 +155,68 @@ impl Instrument {
             counters,
         };
         (instrument, problems)
+    }
+
+    /// The zones a sampler plays its sound's slices by: slice i of `sound` (its frames from
+    /// `starts[i]` up to the next start, or with `to_end` up to the sound's end; `starts` sorted,
+    /// the first 0) on key 60 + i for the first [`SLICE_KEYS`], each a one-shot read at speed 1
+    /// with no attack, fading out over its last `fade` read positions (all of a slice shorter
+    /// than that: its level (last + 1 − p)/L at read position p, L the fade's length), its gain
+    /// the note's velocity as a plain sampler's (no set's curve). Every zone shares `sound`'s
+    /// frames. A start at or past the sound's end makes no zone.
+    pub fn slices(sound: &SampleBuffer, starts: &[u64], to_end: bool, fade: u64) -> Self {
+        let frames = sound.frames();
+        let mut zones = Vec::with_capacity(starts.len().min(SLICE_KEYS));
+        let mut counters = 0;
+        for (index, &first) in starts.iter().enumerate().take(SLICE_KEYS) {
+            let end = match starts.get(index + 1) {
+                Some(&next) if !to_end => next.min(frames),
+                _ => frames,
+            };
+            let Some(key) = u8::try_from(index)
+                .ok()
+                .and_then(|index| FIRST_SLICE_KEY.checked_add(index))
+            else {
+                break;
+            };
+            if first >= end {
+                continue;
+            }
+            let mut region = Region::new(crate::sfz::Location {
+                file: String::new(),
+                line: 0,
+            });
+            region.lokey = key;
+            region.hikey = key;
+            region.pitch_keycenter = key;
+            region.loop_mode = Some(LoopMode::OneShot);
+            region.offset = first;
+            region.end = Some(end - 1);
+            let loaded = ZoneSample {
+                buffer: sound.clone(),
+                file_rate: None,
+                at_file_rate: false,
+            };
+            // The rate only times the attack and the release, which are 0 here.
+            if let Ok((mut zone, _)) = zone(&region, loaded, 1, &mut counters) {
+                zone.fade_out = fade.min(end - first);
+                zone.linear_velocity = true;
+                zones.push(zone);
+            }
+        }
+        Self {
+            zones: zones.into(),
+            counters,
+        }
+    }
+
+    /// Each zone's keys, first and last frame and fade out's length, in order: what a test
+    /// holds a set of slices to.
+    pub fn zone_spans(&self) -> Vec<(u8, u64, u64, u64)> {
+        self.zones
+            .iter()
+            .map(|zone| (zone.keys.0, zone.first, zone.last, zone.fade_out))
+            .collect()
     }
 
     /// How many zones it has.
@@ -195,6 +274,13 @@ impl Instrument {
             let Ok(index) = u32::try_from(index) else {
                 return;
             };
+            if zone.linear_velocity {
+                // A slice plays as the sampler it is cut from: the velocity's level, linear.
+                let level = shape.map_or(velocity, |shape| shape.velocity_level(velocity));
+                let speed = shape.map_or(1.0, |shape| shape.tune) * zone.speed(key);
+                voice(index, speed, (zone.gain * f64::from(level)) as f32);
+                continue;
+            }
             match shape {
                 None => voice(index, zone.speed(key), zone.gain(byte)),
                 Some(shape) => {
@@ -306,6 +392,8 @@ fn zone(
         last,
         attack: frames_of(region.ampeg_attack, rate),
         release: frames_of(region.ampeg_release, rate),
+        fade_out: 0,
+        linear_velocity: false,
         sequence,
         sample: loaded.buffer,
     };
@@ -492,8 +580,8 @@ impl Zone {
             off
         };
         let level = ended(self.attack, self.release, t, off, cut)?;
-        let value = self.read(t, Cut::end(cut, off), pitch)?;
-        Some((value, level as f32))
+        let (value, fade) = self.read(t, Cut::end(cut, off), pitch)?;
+        Some((value, (level * fade) as f32))
     }
 
     /// As [`frame`](Self::frame) on a channel whose sound settings are `shape` (`None`: the
@@ -529,14 +617,15 @@ impl Zone {
             self.release
         };
         let level = ended(attack, release, t, off, cut)?;
-        let value = self.read(t, Cut::end(cut, off), pitch)?;
-        Some((value, level as f32))
+        let (value, fade) = self.read(t, Cut::end(cut, off), pitch)?;
+        Some((value, (level * fade) as f32))
     }
 
     /// The zone's value `t` frames after its note began, reading as `pitch` says, its note's end
-    /// heard at `off`; `None` past its last frame.
-    fn read(&self, t: u64, off: Option<u64>, pitch: &Pitch) -> Option<[f32; 2]> {
+    /// heard at `off`, and its fade out's level there; `None` past its last frame.
+    fn read(&self, t: u64, off: Option<u64>, pitch: &Pitch) -> Option<([f32; 2], f64)> {
         let point = self.position(t, off, pitch);
+        let fade = self.faded(point.position);
         // Positions are never negative, so the conversion to an integer is the floor.
         let frame = point.position as u64;
         if frame > self.last {
@@ -563,13 +652,31 @@ impl Zone {
                 fraction,
             )
         };
-        Some(match self.mono_pan {
+        let value = match self.mono_pan {
             Some([left, right]) => [value[0] * left, value[1] * right],
             None if self.stereo_pan != 0.0 => {
                 insert_pan(self.stereo_pan, insert_pan_gains(self.stereo_pan), value)
             }
             None => value,
-        })
+        };
+        Some((value, fade))
+    }
+
+    /// The fade out's level at read position `position`: (last + 1 − position)/F over the last
+    /// F positions (F its `fade_out`), else exactly 1, so a zone without one (every set's)
+    /// plays its own bits. A function of the position alone, so of the frames since the note
+    /// began and its pitch: no block size changes it.
+    fn faded(&self, position: f64) -> f64 {
+        if self.fade_out == 0 {
+            return 1.0;
+        }
+        let left = (self.last + 1) as f64 - position;
+        let length = self.fade_out as f64;
+        if left < length {
+            left / length
+        } else {
+            1.0
+        }
     }
 
     /// The frame a voice reads after `frame`: the loop's start after its end while the loop is in

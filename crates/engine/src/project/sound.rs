@@ -1,7 +1,8 @@
 //! A channel's sound settings: how its notes play its sound, beyond the sound itself. Tuning,
 //! the envelope, how much velocity changes the level, a low-pass filter, for a sampler the
-//! direction and the point it starts from, how far a device's pitch bend reaches, and whether a
-//! note ends the ones before it (cut itself). The
+//! direction and the point it starts from, how far a device's pitch bend reaches, whether a
+//! note ends the ones before it (cut itself), and for a sampler whether its keys play its sound's
+//! slices (keyed slices). The
 //! defaults are how every channel played before they existed, and a channel at the defaults
 //! writes none of them.
 
@@ -57,6 +58,27 @@ impl Gate {
     }
 }
 
+/// How a sampler's keys play its sound: the whole sound at a speed from the key (off), or its
+/// slices, slice i (the part before the first slice marker is slice 0) on key 60 + i at speed 1,
+/// each to the next slice marker (`keys`) or on to the sound's end (`to_end`).
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SliceMode {
+    #[default]
+    Off,
+    Keys,
+    ToEnd,
+}
+
+impl SliceMode {
+    /// Whether the keys play slices.
+    pub fn is_on(self) -> bool {
+        self != SliceMode::Off
+    }
+}
+
 /// A channel's sound settings. Field order is the file's.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -92,6 +114,16 @@ pub struct Sound {
     /// its bytes and its format version, and a build without it refuses a file with it by name.
     #[serde(skip_serializing_if = "is_off")]
     pub cut_itself: bool,
+    /// A sampler's keys play its sound's slices ([`SliceMode`]): written after `cut_itself` and
+    /// only when on, and a project holding it is format version 14
+    /// ([`SLICES_FORMAT_VERSION`](crate::project::SLICES_FORMAT_VERSION)), so a build before it
+    /// refuses the file by its version rather than playing the slices as the whole sound.
+    #[serde(skip_serializing_if = "slices_off")]
+    pub slices: SliceMode,
+}
+
+fn slices_off(mode: &SliceMode) -> bool {
+    !mode.is_on()
 }
 
 fn is_default_bend_range(range: &u8) -> bool {
@@ -119,6 +151,7 @@ impl Default for Sound {
             resonance: 0.0,
             bend_range: DEFAULT_BEND_RANGE,
             cut_itself: false,
+            slices: SliceMode::Off,
         }
     }
 }
@@ -130,12 +163,14 @@ impl Sound {
     }
 
     /// Whether these shape no voice: the defaults but for the bend range, which only a live
-    /// note's bend reads, and the cut, which the player applies to a voice when a later note
-    /// starts. Such a channel's voices take their old paths, bit for bit, until one is cut.
+    /// note's bend reads, the cut, which the player applies to a voice when a later note
+    /// starts, and the slices, which decide what a key plays, not how. Such a channel's voices
+    /// take their old paths, bit for bit, until one is cut.
     pub fn shapes_nothing(&self) -> bool {
         Self {
             bend_range: DEFAULT_BEND_RANGE,
             cut_itself: false,
+            slices: SliceMode::Off,
             ..*self
         }
         .is_default()
@@ -156,15 +191,16 @@ impl Sound {
     }
 
     /// These settings as a channel whose sound becomes one of `kind` keeps them: all of them on
-    /// a sampler; all but reverse and the start on an instrument set (its zones have their
-    /// own); none on an audio or a plugin channel (its sound is its clips or the plugin's own,
-    /// and a plugin bends by its own range). The gate stays as it was stored.
+    /// a sampler; all but reverse, the start and the slices on an instrument set (its zones
+    /// have their own); none on an audio or a plugin channel (its sound is its clips or the
+    /// plugin's own, and a plugin bends by its own range). The gate stays as it was stored.
     pub fn kept_for(self, kind: ChannelKind) -> Self {
         match kind {
             ChannelKind::Sampler => self,
             ChannelKind::Instrument => Self {
                 reverse: false,
                 start: 0.0,
+                slices: SliceMode::Off,
                 ..self
             },
             ChannelKind::Audio | ChannelKind::Plugin | ChannelKind::Input | ChannelKind::Synth => {
@@ -174,9 +210,11 @@ impl Sound {
     }
 
     /// The first setting outside its range, or that a channel of `kind` cannot take, by its
-    /// name: anything but the defaults on an audio, plugin, synth or input channel (its sound
-    /// is its clips, the plugin's or the synth's own or the input's), reverse or a start on an
-    /// instrument set (its zones have their own).
+    /// name: slices on any channel but a sampler, and reverse or a start with them (they are
+    /// the whole sound's read, and a slice reads a part of it); anything but the defaults on an
+    /// audio, plugin, synth or input channel (its sound is its clips, the plugin's or the
+    /// synth's own or the input's), reverse or a start on an instrument set (its zones have
+    /// their own).
     pub fn problem(&self, kind: ChannelKind) -> Option<&'static str> {
         let ranges = [
             (SEMITONE_RANGE.contains(&self.semitones), "semitones"),
@@ -191,6 +229,17 @@ impl Sound {
         ];
         if let Some((_, name)) = ranges.into_iter().find(|(inside, _)| !inside) {
             return Some(name);
+        }
+        if self.slices.is_on() {
+            if kind != ChannelKind::Sampler {
+                return Some("slices");
+            }
+            if self.reverse {
+                return Some("reverse");
+            }
+            if self.start != 0.0 {
+                return Some("start");
+            }
         }
         match kind {
             ChannelKind::Audio | ChannelKind::Plugin | ChannelKind::Input | ChannelKind::Synth
@@ -304,6 +353,62 @@ mod tests {
         }
         assert_eq!(cut.kept_for(ChannelKind::Sampler), cut);
         assert_eq!(cut.kept_for(ChannelKind::Instrument), cut);
+    }
+
+    // Slices are written after the cut and only when on, "keys" or "to_end"; a file without
+    // them reads them off. They shape no voice (what a key plays, not how), a sampler alone
+    // takes them, with no reverse and no start, and a set's sound lets them go.
+    #[test]
+    fn slices_are_written_after_the_cut_and_taken_by_a_sampler_alone() {
+        let keyed = Sound {
+            cut_itself: true,
+            slices: SliceMode::Keys,
+            ..Sound::default()
+        };
+        let text = serde_json::to_string(&keyed).expect("writes");
+        assert!(
+            text.ends_with(r#""cut_itself":true,"slices":"keys"}"#),
+            "{text}"
+        );
+        assert_eq!(serde_json::from_str::<Sound>(&text).expect("reads"), keyed);
+        let to_end = Sound {
+            slices: SliceMode::ToEnd,
+            ..Sound::default()
+        };
+        let text = serde_json::to_string(&to_end).expect("writes");
+        assert!(
+            text.ends_with(r#""resonance":0.0,"slices":"to_end"}"#),
+            "{text}"
+        );
+        let read: Sound = serde_json::from_str(r#"{"cents":3}"#).expect("reads");
+        assert_eq!(read.slices, SliceMode::Off);
+        assert!(serde_json::from_str::<Sound>(r#"{"slices":"loop"}"#).is_err());
+        assert!(!keyed.is_default() && keyed.shapes_nothing());
+        assert_eq!(keyed.problem(ChannelKind::Sampler), None);
+        for kind in [
+            ChannelKind::Instrument,
+            ChannelKind::Audio,
+            ChannelKind::Plugin,
+            ChannelKind::Input,
+            ChannelKind::Synth,
+        ] {
+            assert_eq!(to_end.problem(kind), Some("slices"), "{kind:?}");
+        }
+        let reversed = Sound {
+            reverse: true,
+            ..keyed
+        };
+        assert_eq!(reversed.problem(ChannelKind::Sampler), Some("reverse"));
+        let started = Sound {
+            start: 0.5,
+            ..keyed
+        };
+        assert_eq!(started.problem(ChannelKind::Sampler), Some("start"));
+        assert_eq!(
+            keyed.kept_for(ChannelKind::Instrument).slices,
+            SliceMode::Off
+        );
+        assert_eq!(keyed.kept_for(ChannelKind::Sampler), keyed);
     }
 
     #[test]

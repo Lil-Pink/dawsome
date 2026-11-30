@@ -23,6 +23,7 @@ mod fades;
 mod fixes;
 mod help;
 mod keys;
+mod meters;
 mod midi_out;
 mod params;
 mod roll_strip;

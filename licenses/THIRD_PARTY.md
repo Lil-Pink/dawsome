@@ -38,6 +38,49 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+### libebur128: the K-weighting's fitted constants
+
+`crates/engine/src/dsp/loudness.rs` and the generator of its known answers
+(`tests/fixtures/gen_p40_expected.py`) take the fitted analog parameters of the K-weighting's
+two stages (the shelf's centre frequency, gain, Q and Vb exponent, the high-pass's centre
+frequency and Q) and their bilinear transform from `ebur128_init_filter` in `ebur128/ebur128.c`
+of github.com/jiixyj/libebur128 at commit `1f3fc73c9526c462405613e4fedca5d0f9fad9fc`. At 48 kHz
+they give ITU-R BS.1770-5's Tables 1 and 2 to within 1e-14 (both the engine's unit test and the
+generator check it); at other rates they are the same analog prototype derived again for the
+rate, close to the tables' response but not equal to it (within 0.01 LU at 44.1 kHz, up to
+0.51 LU at 8 kHz; docs/manual.md gives each rate). No other code of it is used.
+
+```
+Copyright (c) 2011 Jan Kokemüller
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+### ITU-R BS.1770-5: the true-peak interpolator
+
+The same file's 48-tap, 4-phase interpolating FIR is the table of Recommendation ITU-R
+BS.1770-5 (11/2023), Annex 2, section 3 ("one set of filter coefficients ... that would satisfy
+the requirements"), copied tap for tap. The 48 kHz K-weighting tables and the gating rules come
+from the same Recommendation's Annex 1, and the measurement windows, the loudness range and the
+test cases from EBU Tech 3341 and EBU Tech 3342 (both V4, November 2023): the standards the
+measurer implements. No code of the ITU's or the EBU's is used.
+
 ## Files from others in the tests
 
 ### DAWproject schemas
@@ -131,10 +174,9 @@ listed crate is no longer used.
 | Crate | License | Platforms | Used for | Copyright |
 |-|-|-|-|-|
 | `mp3lame-sys`, `mp3lame-encoder` | LGPL-3.0 | Linux, Windows | building LAME and the Rust interface to it, for MP3 export | Douman (github.com/DoumanAsh) |
-| `symphonia`, `symphonia-core`, `symphonia-bundle-flac`, `symphonia-bundle-mp3`, `symphonia-codec-pcm`, `symphonia-codec-vorbis`, `symphonia-format-ogg`, `symphonia-format-riff`, `symphonia-metadata`, `symphonia-utils-xiph` | MPL-2.0 | Linux, Windows | decoding WAV, AIFF, FLAC, Ogg Vorbis and MP3 files | Philip Deljanov and the Symphonia contributors |
+| `symphonia`, `symphonia-core`, `symphonia-bundle-flac`, `symphonia-bundle-mp3`, `symphonia-codec-pcm`, `symphonia-codec-vorbis`, `symphonia-format-ogg`, `symphonia-format-riff`, `symphonia-metadata`, `symphonia-common` | MPL-2.0 | Linux, Windows | decoding WAV, AIFF, FLAC, Ogg Vorbis and MP3 files | Philip Deljanov and the Symphonia contributors |
 | `audio_thread_priority` | MPL-2.0 | Linux | asking for realtime priority for the audio thread (through `cpal`) | Paul Adenot |
 | `option-ext` | MPL-2.0 | Linux, Windows | finding the per-user folders (through `dirs`) | Simon Ochsenreither |
-| `encoding_rs` | (Apache-2.0 OR MIT) AND BSD-3-Clause | Linux, Windows | the text encodings of tags in sound files (through Symphonia) | Mozilla Foundation; WHATWG (Apple, Google, Mozilla, Microsoft) for the encoding data |
 | `tiny-skia`, `tiny-skia-path` | BSD-3-Clause | Linux, Windows | drawing the window without a GPU; on Linux also the window decorations under Wayland | Google Inc. (2011), Yevhenii Reizner (2020) |
 | `arrayref` | BSD-2-Clause | Linux, Windows | array access inside `tiny-skia` | David Roundy (2015) |
 | `kamadak-exif`, `mutate_once` | BSD-2-Clause | Linux, Windows | reading a picture's orientation in the UI toolkit's image support, which draws the Help window's pictures | KAMADA Ken'ichi (2016-2023; `mutate_once` 2019) |
@@ -255,37 +297,6 @@ LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
 DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
 THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-```
-
-### `encoding_rs`: the encoding data (BSD-3-Clause)
-
-```
-Copyright © WHATWG (Apple, Google, Mozilla, Microsoft).
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are met:
-
-1. Redistributions of source code must retain the above copyright notice, this
-   list of conditions and the following disclaimer.
-
-2. Redistributions in binary form must reproduce the above copyright notice,
-   this list of conditions and the following disclaimer in the documentation
-   and/or other materials provided with the distribution.
-
-3. Neither the name of the copyright holder nor the names of its
-   contributors may be used to endorse or promote products derived from
-   this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
-AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
-FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
-SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
-OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 

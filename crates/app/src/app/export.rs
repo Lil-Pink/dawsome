@@ -9,6 +9,11 @@
 //! A 16-bit file is dithered unless the dialog's Dither is set Off (TPDF by default, as
 //! `dawsome render` writes; 24-bit and 32-bit float never are).
 //!
+//! A WAV or MP3 export is measured as it renders, as `dawsome render --report` measures (the
+//! master's frames before the file rounds or encodes them, so no byte of the file changes), and
+//! ends on its report: the file's name, its loudness and peaks against the Meters window's target,
+//! and the plugins that failed. Nothing is written beside the file.
+//!
 //! Stems go the same way: the dialog asks the bit depth alone (the song plays, its whole bars),
 //! the desktop's folder dialog where, then each playlist track's file and the master's render in
 //! turn into `<project> stems/` (`dawsome_media::export::stems`), the progress counting all of
@@ -22,6 +27,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
+use dawsome_engine::dsp::loudness::{Loudness, Summary};
 use dawsome_engine::plan;
 use dawsome_engine::project::Project;
 use dawsome_engine::time::Ticks;
@@ -32,7 +38,7 @@ use iced::Task;
 use super::files::{pick_folder, pick_save, with_extension, FileMessage, Modal};
 use super::{App, Message, PlayMode};
 use crate::play_to::{self, MainThread, Render, RenderHosts, RenderOptions};
-use crate::ui::dialog::ExportForm;
+use crate::ui::dialog::{ExportForm, ExportReport};
 
 /// How often a running export's progress is read.
 pub const PROGRESS_PERIOD: Duration = Duration::from_millis(100);
@@ -93,10 +99,20 @@ struct Running {
 struct Finished {
     /// `false` when Cancel stopped it.
     done: bool,
-    /// The plugin failures it reported, each once.
-    failures: Vec<String>,
-    /// A stems export's report, shown when it is done.
-    report: Option<Report>,
+    /// What it shows when it is done.
+    shows: Shows,
+}
+
+/// What a finished export shows.
+enum Shows {
+    /// A stems export's report, the plugins' failures among its lines.
+    Stems(Report),
+    /// A song's file: what was measured as it rendered, and the plugin failures it reported,
+    /// each once.
+    Song {
+        loudness: Summary,
+        failures: Vec<String>,
+    },
 }
 
 /// Why MP3 export is not offered for a project at `rate`.
@@ -146,6 +162,46 @@ impl App {
             plan::PlayMode::Pattern(_) | plan::PlayMode::Channel { .. } => PlayMode::Pattern,
             plan::PlayMode::Song | plan::PlayMode::Nothing => PlayMode::Song,
         }
+    }
+
+    /// Plays the document as the export dialog would render it first, native sounds alone, and
+    /// hands `each` its frames: what a scripted shot measures in place of a device or an export
+    /// (`--show meters`, `--show export-report`). Refused for a project naming plugins, which
+    /// this render would play as silence.
+    pub(super) fn render_for_shot(&self, each: &mut dyn FnMut(&[[f32; 2]])) -> Result<(), String> {
+        let project = self.session.project();
+        if play_to::names_plugins(project) {
+            return Err(
+                "this project names plugins, which a measured shot does not play".to_owned(),
+            );
+        }
+        let mode = self.export_mode(self.first_plays());
+        play_to::native_frames(
+            project.clone(),
+            self.session.samples_dir().to_path_buf(),
+            (mode, default_bars(project, mode)),
+            self.browse.model.user_folders().folders,
+            self.host.playback.stretch_dir.clone(),
+            each,
+        )
+        .map_err(|error| error.to_string())
+    }
+
+    /// `--show export-report`: the report a WAV export of what the dialog plays first ends on,
+    /// measured from the same frames by [`App::render_for_shot`], with no file written. Why not
+    /// a real export: a scripted run has no save dialog to answer.
+    pub(super) fn show_export_report_at_start(&mut self) -> Result<(), String> {
+        let mut loudness = Loudness::new(self.session.project().sample_rate);
+        self.render_for_shot(&mut |frames| loudness.feed(frames))?;
+        loudness.finish();
+        self.files.modal = Some(Modal::Exported(ExportReport {
+            file: format!("{}.wav", self.document_stem()),
+            loudness: loudness.summary(),
+            target: self.meters.state.target,
+            mp3: false,
+            failures: Vec::new(),
+        }));
+        Ok(())
     }
 
     pub(super) fn open_export(&mut self, kind: ExportKind) {
@@ -331,6 +387,7 @@ impl App {
             mode,
             encoding,
         };
+        let rate = project.sample_rate;
         let (done, total, cancel) = (
             Arc::new(AtomicU64::new(0)),
             Arc::new(AtomicU64::new(0)),
@@ -362,14 +419,23 @@ impl App {
                 main_thread: main_thread.as_ref(),
                 ..play_to::RenderOptions::default()
             };
-            let result =
-                play_to::render_session(project, samples_dir, &render, &mut progress, &options)
-                    .map(|outcome| Finished {
-                        done: outcome.finished,
-                        failures: outcome.failures,
-                        report: None,
-                    })
-                    .map_err(|error| error.to_string());
+            let mut loudness = Loudness::new(rate);
+            let result = play_to::render_session(
+                project,
+                samples_dir,
+                &render,
+                &mut progress,
+                &options,
+                Some(&mut loudness),
+            )
+            .map(|outcome| Finished {
+                done: outcome.finished,
+                shows: Shows::Song {
+                    loudness: loudness.summary(),
+                    failures: outcome.failures,
+                },
+            })
+            .map_err(|error| error.to_string());
             let _ = sender.send(result);
         };
         if background {
@@ -380,8 +446,8 @@ impl App {
         }
     }
 
-    /// Reads a finished export's result: done closes the dialog with a notice (naming any plugin
-    /// that failed on the way), a failure shows in it.
+    /// Reads a finished export's result: done puts its report in the dialog's place (a song's
+    /// loudness or the stems', naming any plugin that failed on the way), a failure shows in it.
     fn poll_export(&mut self) {
         let Some(Modal::Export(state)) = &mut self.files.modal else {
             return;
@@ -389,6 +455,7 @@ impl App {
         let Some(running) = &state.running else {
             return;
         };
+        let mp3 = state.kind == ExportKind::Mp3;
         let result = match running.finished.try_recv() {
             Ok(result) => result,
             Err(mpsc::TryRecvError::Empty) => return,
@@ -413,9 +480,9 @@ impl App {
             failures
         };
         match result {
+            Ok(Finished { done: false, .. }) => self.files.modal = None,
             Ok(Finished {
-                done: true,
-                report: Some(mut report),
+                shows: Shows::Stems(mut report),
                 ..
             }) => {
                 report.lines = with_heard(report.lines);
@@ -423,18 +490,17 @@ impl App {
                 self.show_export_report(&report);
             }
             Ok(Finished {
-                done: true,
-                failures,
-                report: None,
+                shows: Shows::Song { loudness, failures },
+                ..
             }) => {
-                self.files.modal = None;
-                let exported = format!("Exported {}", out.display());
-                let notice: Vec<String> = std::iter::once(exported)
-                    .chain(with_heard(failures))
-                    .collect();
-                self.notice = Some(notice.join("; "));
+                self.files.modal = Some(Modal::Exported(ExportReport {
+                    file: file_name(&out),
+                    loudness,
+                    target: self.meters.state.target,
+                    mp3,
+                    failures: with_heard(failures),
+                }));
             }
-            Ok(Finished { done: false, .. }) => self.files.modal = None,
             Err(error) => {
                 if let Some(Modal::Export(state)) = &mut self.files.modal {
                     state.error = Some(error);
@@ -528,11 +594,10 @@ impl App {
             )
             .map(|(done, failures)| {
                 let mut lines = lines;
-                lines.extend(failures.iter().cloned());
+                lines.extend(failures);
                 Finished {
                     done,
-                    failures,
-                    report: Some(Report {
+                    shows: Shows::Stems(Report {
                         exported: folder.clone(),
                         lines,
                     }),
@@ -545,6 +610,15 @@ impl App {
         } else {
             work();
             self.poll_export();
+        }
+    }
+
+    /// The export's report on screen, if any.
+    #[cfg(test)]
+    pub(super) fn export_report(&self) -> Option<&ExportReport> {
+        match &self.files.modal {
+            Some(Modal::Exported(report)) => Some(report),
+            _ => None,
         }
     }
 
@@ -599,6 +673,7 @@ fn render_stems(
             &render,
             &mut each,
             options,
+            None,
         );
         match rendered {
             Ok(outcome) if outcome.finished => {
@@ -622,6 +697,14 @@ fn render_stems(
     Ok((true, failures))
 }
 
+/// The name of the file at `path`, as the report heads it.
+fn file_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}
+
 /// The bars field as a count of at least 1.
 fn bars(text: &str) -> Option<u32> {
     text.trim().parse().ok().filter(|&bars| bars >= 1)
@@ -643,6 +726,7 @@ mod tests {
     use crate::app::plugins::app_tests::{
         app_hosted, catalogue_of, test_plugin_file, variants_file,
     };
+    use crate::app::tests::app_on;
     use crate::app::PLUGIN_PERIOD;
     use crate::document::Host;
 
@@ -789,12 +873,16 @@ mod tests {
     // nothing there gives. Through the dialog as the window runs it (work in the background, the
     // document's own Surge XT made on this thread, the plugin tick whenever `plugins_due` says
     // and the progress poll, as the window's subscriptions send them), the export finishes, its
-    // dialog closes on "Exported", and its file is the command line's render of the project
+    // dialog gives way to its report, and its file is the command line's render of the project
     // (`dawsome render --song --bars 16 --bits 24`) byte for byte: 16 bars of 96000 frames.
     #[test]
     fn an_export_beside_the_windows_own_juce_plugin_finishes() {
         let Some(surge) = surge_xt() else {
-            println!("skipped: Surge XT is not fetched (scripts/fetch-surge.sh)");
+            crate::test_plugins::skipped(
+                "an_export_beside_the_windows_own_juce_plugin_finishes",
+                "surge/linux-x86_64",
+                "Surge XT is not fetched (scripts/fetch-surge.sh)",
+            );
             return;
         };
         let dir = std::env::temp_dir().join("dawsome-app-export-juce");
@@ -865,8 +953,8 @@ mod tests {
                 let _ = app.update(export(ExportMessage::Poll));
             }
         }
-        let notice = app.notice.clone().unwrap_or_default();
-        assert!(notice.starts_with("Exported "), "{notice}");
+        let report = app.export_report().expect("the export's report");
+        assert_eq!(report.file, "song.wav");
         let exported = work.join("song.wav");
         let reader = hound::WavReader::open(&exported).expect("exported");
         assert_eq!(reader.duration(), 16 * 96_000);
@@ -977,7 +1065,7 @@ mod tests {
     // gen_p7_expected.py's known answer 1 through the window's export in the background: the
     // test sine, its instance made and served on this thread and played on the worker, sounds
     // on frame 6000 at its state's gain of 0.5 (5999 and 30000 silent), one bar of 96000
-    // frames; the export's hosts go once it is done.
+    // frames; the export's hosts go once it is done, the report up.
     #[test]
     fn a_background_export_plays_its_plugin_from_the_windows_thread() {
         let catalogue = catalogue_of(test_plugin_file());
@@ -993,8 +1081,8 @@ mod tests {
         let _ = app.update(export(ExportMessage::Picked(Some(dir.join("sine")))));
         assert_eq!(app.render_hosts.len(), 1, "its hosts are this thread's");
         run_dialog(&mut app, |_| false);
-        let notice = app.notice.clone().unwrap_or_default();
-        assert!(notice.starts_with("Exported "), "{notice}");
+        let report = app.export_report().expect("the export's report");
+        assert_eq!(report.file, "sine.wav");
         let left = left_of(&dir.join("sine.wav"));
         assert_eq!(left.len(), 96_000);
         assert_eq!((left[5999], left[6000], left[30_000]), (0.0, 0.5, 0.0));
@@ -1003,7 +1091,7 @@ mod tests {
     }
 
     // In the background a plugin that fails part way (the fail variant, from its fifth block
-    // on) is named once beside "Exported": its failure is heard on this thread, where its
+    // on) is named once in the export's report: its failure is heard on this thread, where its
     // instance lives.
     #[test]
     fn a_background_export_names_a_plugin_that_failed_once() {
@@ -1025,10 +1113,12 @@ mod tests {
         let _ = app.update(export(ExportMessage::Bars("20".into())));
         let _ = app.update(export(ExportMessage::Picked(Some(dir.join("fail")))));
         run_dialog(&mut app, |_| false);
-        let notice = app.notice.clone().unwrap_or_default();
-        assert!(notice.starts_with("Exported "), "{notice}");
+        let report = app.export_report().expect("the export's report");
+        assert_eq!(report.file, "fail.wav");
         let named = "Plugin failed: Dawsome Test Fail: it failed while processing";
-        assert_eq!(notice.matches(named).count(), 1, "{notice}");
+        let failures = &report.failures;
+        let named_once = failures.iter().filter(|line| line.contains(named)).count();
+        assert_eq!(named_once, 1, "{failures:?}");
         tick_until_render_hosts_go(&mut app);
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1059,6 +1149,7 @@ mod tests {
         assert!(canceled, "it rendered before the cancel");
         assert!(!dir.join("long.wav").exists(), "the partial file is gone");
         assert_eq!(app.notice, None);
+        assert!(app.files.modal.is_none(), "no report");
         tick_until_render_hosts_go(&mut app);
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1100,5 +1191,163 @@ mod tests {
         let _ = app.update(Message::File(FileMessage::CloseReport));
         tick_until_render_hosts_go(&mut app);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// What `dawsome render --report` reads of `project` played in `mode` (a pattern by its
+    /// name) for `bars`, its WAV and report written into `dir`.
+    fn cli_report(
+        app: &App,
+        project: &Path,
+        mode: plan::PlayMode,
+        bars: u32,
+        dir: &Path,
+    ) -> serde_json::Value {
+        let report = dir.join("cli.json");
+        let mut command = Command::new(cli_binary());
+        command
+            .arg("render")
+            .arg(project)
+            .arg(dir.join("cli.wav"))
+            .args(["--bars", &bars.to_string(), "--report"])
+            .arg(&report);
+        match mode {
+            plan::PlayMode::Song => command.arg("--song"),
+            plan::PlayMode::Pattern(id) => {
+                let name = &app.session.project().patterns[&id].name;
+                command.args(["--pattern", name])
+            }
+            other => panic!("no export plays {other:?}"),
+        };
+        let output = command.output().expect("the command line starts");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&fs::read(&report).expect("the report")).expect("JSON")
+    }
+
+    /// The four readings of a summary, in the report's order.
+    fn readings_of(summary: &Summary) -> [Option<f64>; 4] {
+        [
+            summary.integrated_lufs,
+            summary.loudness_range_lu,
+            summary.true_peak_dbtp,
+            summary.sample_peak_dbfs,
+        ]
+    }
+
+    /// The four readings of `dawsome render --report`'s JSON (null: none).
+    fn readings_in(report: &serde_json::Value) -> [Option<f64>; 4] {
+        [
+            "integrated_lufs",
+            "loudness_range_lu",
+            "true_peak_dbtp",
+            "sample_peak_dbfs",
+        ]
+        .map(|key| report[key].as_f64())
+    }
+
+    fn temp_dir(test: &str) -> PathBuf {
+        let dir = std::env::temp_dir()
+            .join(format!("dawsome-app-export-report-{}", std::process::id()))
+            .join(test);
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    // An export's report through the menu (here nothing runs in the background, as in a
+    // scripted run): F1's pattern (1 bar: no range, "—") and p24_gain12's (the limiter at work,
+    // its true peak near the ceiling), exported as 24-bit WAV and as MP3, read what `dawsome
+    // render --report` reads of the same project, pattern and bars, to the bit, so to every
+    // digit shown; the report heads with the file's name, an MP3's says what was measured, and
+    // Esc and OK close it.
+    #[test]
+    fn an_exports_report_reads_what_render_report_reads() {
+        for fixture in ["f1_four_on_floor.json", "p24_gain12.json"] {
+            let dir = temp_dir(fixture);
+            let project = Path::new(FIXTURES).join(fixture);
+            let (mut app, _player) = app_on(&project);
+            let export = |message| Message::File(FileMessage::ExportForm(message));
+            for (kind, close) in [
+                (ExportKind::Wav, Message::ClearSelection),
+                (ExportKind::Mp3, Message::File(FileMessage::CloseReport)),
+            ] {
+                let _ = app.update(Message::File(FileMessage::Export(kind)));
+                let _ = app.update(export(ExportMessage::Plays(PlayMode::Pattern)));
+                let form = app.export_form().expect("the dialog is up");
+                let bars = bars(form.bars).expect("bars");
+                let mode = app.export_mode(PlayMode::Pattern);
+                let cli = cli_report(&app, &project, mode, bars, &dir);
+                let _ = app.update(export(ExportMessage::Picked(Some(dir.join("song")))));
+                let report = app.export_report().expect("the report shows").clone();
+                let mp3 = kind == ExportKind::Mp3;
+                assert_eq!(report.file, if mp3 { "song.mp3" } else { "song.wav" });
+                assert_eq!(report.mp3, mp3);
+                assert_eq!(
+                    readings_of(&report.loudness),
+                    readings_in(&cli),
+                    "{fixture}"
+                );
+                assert_eq!(Some(report.loudness.frames), cli["frames"].as_u64());
+                assert!(
+                    report.loudness.integrated_lufs.is_some(),
+                    "{fixture}: sound"
+                );
+                assert!(report.failures.is_empty());
+                let _ = app.update(close);
+                assert!(app.files.modal.is_none(), "{fixture}: Esc and OK close it");
+            }
+        }
+    }
+
+    // `--show export-report` and `--show meters` on F1 with the pattern on the toolbar: the
+    // report and the Meters window, fed by an offline render of what the export dialog plays
+    // first, read what `dawsome render --report` reads of it, to the bit; the window then takes
+    // nothing live, so a tick and the audio check leave it as fed.
+    #[test]
+    fn the_measured_shots_read_what_render_report_reads() {
+        let dir = temp_dir("shots");
+        let project = Path::new(FIXTURES).join("f1_four_on_floor.json");
+        let (mut app, _player) = app_on(&project);
+        let mode = app.export_mode(app.first_plays());
+        let bars = default_bars(app.session.project(), mode);
+        let cli = cli_report(&app, &project, mode, bars, &dir);
+        assert!(
+            readings_in(&cli)[0].is_some(),
+            "F1 sounds as it is first exported: {cli}"
+        );
+        let _ = app.show_at_start(crate::args::Shown::ExportReport);
+        let report = app.export_report().expect("the report shows");
+        assert_eq!(report.file, "f1_four_on_floor.wav");
+        assert_eq!(readings_of(&report.loudness), readings_in(&cli));
+        let _ = app.update(Message::File(FileMessage::CloseReport));
+        let _ = app.show_at_start(crate::args::Shown::Meters);
+        assert!(app.panels.meters, "the window is open");
+        let shown = app.meters.state.shown();
+        assert_eq!(shown.readouts[2..], readings_in(&cli));
+        assert!(
+            shown.readouts[0].is_some(),
+            "the momentary loudness of the last 400 ms"
+        );
+        let _ = app.update(Message::Tick);
+        let _ = app.update(Message::AudioCheck);
+        assert_eq!(app.meters.state.shown(), shown);
+    }
+
+    // An export that cannot write its file says why in its dialog and shows no report.
+    #[test]
+    fn a_failed_export_shows_no_report() {
+        let dir = temp_dir("failed");
+        let (mut app, _player) = app_on(&Path::new(FIXTURES).join("f1_four_on_floor.json"));
+        let export = |message| Message::File(FileMessage::ExportForm(message));
+        let _ = app.update(Message::File(FileMessage::Export(ExportKind::Wav)));
+        let missing = dir.join("no such folder").join("song");
+        let _ = app.update(export(ExportMessage::Picked(Some(missing))));
+        let form = app.export_form().expect("the dialog stays");
+        let error = form.error.unwrap_or_default();
+        assert!(error.starts_with("cannot write "), "{error}");
+        assert!(app.export_report().is_none());
     }
 }

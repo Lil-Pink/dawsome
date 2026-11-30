@@ -1,12 +1,13 @@
 //! `dawsome`, the command line.
 //! - `dawsome render <project.json> <out.wav|out.mp3> [--song | --pattern <name>] [--channel
-//!   <name> [--once]] [--block N] [--bars N] [--bits 16|24|32f] [--no-dither] [--input-feed
-//!   <file>] [--midi-out-log <file>]` renders pattern 1 (or the one `--pattern` names), or
-//!   with `--song` the playlist, through `Player::process`, the same function live playback uses;
-//!   `--channel` plays that channel's notes of the pattern alone, as the piano roll's Play does,
-//!   `--once` a single pass; an input channel plays `--input-feed`'s frames (the file standing in
-//!   for its device), else silence; `--midi-out-log` writes the messages the MIDI outs were sent,
-//!   as JSON.
+//!   <name> [--once]] [--block N] [--bars N] [--bits 16|24|32f] [--no-dither] [--input-feed <file>]
+//!   [--midi-out-log <file>] [--report <file>]` renders pattern 1 (or the one `--pattern` names),
+//!   or with `--song` the playlist, through `Player::process`, the same function live playback
+//!   uses; `--channel` plays that channel's notes of the pattern alone, as the piano roll's Play
+//!   does, `--once` a single pass; an input channel plays `--input-feed`'s frames (the file
+//!   standing in for its device), else silence; `--midi-out-log` writes the messages the MIDI outs
+//!   were sent, as JSON; `--report` the render's loudness and peaks (ITU-R BS.1770-5, EBU Tech 3341
+//!   and 3342), as JSON.
 //! - `dawsome scan [--plugin-path DIR].. [--cache FILE] [--force]` scans the CLAP and VST3
 //!   plugin directories into the plugin catalogue, one child process (`dawsome scan --child
 //!   <file>`) per plugin file or VST3 module.
@@ -26,6 +27,17 @@
 //!   roles into a new pattern (a ranged channel's part fitted to its keys) and saves the project
 //!   with it (and the key, and with `--auto-tempo` a tempo in the genre's range); `--print`
 //!   writes the pattern as JSON to stdout.
+//! - `dawsome onsets <sound> [--sensitivity N] [--slice-markers] [--json]` prints the hits Find
+//!   hits finds in a sound file at a sensitivity (0 to 100, 50 by default: the transient marks'
+//!   own), one frame per line at the file's rate; `--slice-markers` the slice markers it would
+//!   place there instead (each hit snapped to a rising zero crossing within 2 ms, at most 256);
+//!   `dawsome onsets <project.json> --channel ID ...` reads that channel's sound through its
+//!   edits at the project's rate, its hand-placed slice markers standing; `--json` prints one
+//!   object with each hit's strength.
+//! - `dawsome tempo <sound | project.json --channel ID> [--song-tempo BPM] [--json]` prints the
+//!   tempo read from the sound's transient marks (the whole sound as a clip would play it, at
+//!   the song's tempo: the project's, or 120 for a file) and how sure the reading is:
+//!   `<milli-BPM or -> <level> <source> <ticks or ->`, or one object with `--json`.
 // No unsafe code here, and none may come: the plugin hosts hold the unsafe boundary.
 #![forbid(unsafe_code)]
 
@@ -39,7 +51,9 @@ use std::process::ExitCode;
 use std::str::FromStr;
 
 use dawsome_engine::compile::{CompileError, Compiler, MixerError};
-use dawsome_engine::edit::{self, Edit, EditError, Touched};
+use dawsome_engine::dsp::edits::{apply_in_place, marker_snap_reach};
+use dawsome_engine::dsp::loudness::{Loudness, Summary};
+use dawsome_engine::edit::{self, sound_edits, Edit, EditError, Touched};
 use dawsome_engine::input::InputFeeds;
 use dawsome_engine::jam::{
     self, Articulation, DrumMap, Genre, JamChannel, JamPattern, JamRequest, Role, Voice,
@@ -48,10 +62,12 @@ use dawsome_engine::midi_out;
 use dawsome_engine::plan::PlayMode;
 use dawsome_engine::processor::Registry;
 use dawsome_engine::project::{
-    ChannelId, ChannelKind, KeySignature, LoadError, PatternId, PitchClass, Project, Scale, MAX_KEY,
+    ChannelId, ChannelKind, KeySignature, LoadError, PatternId, PitchClass, Project, Scale,
+    DEFAULT_SENSITIVITY, MAX_KEY, MAX_SENSITIVITY, TEMPO_RANGE,
 };
 use dawsome_engine::realtime::{self, ControlRingFull, BLOCK_FRAMES};
 use dawsome_engine::smf::{self, SmfError};
+use dawsome_engine::time::MilliBpm;
 use dawsome_engine::transport::Control;
 use dawsome_host_clap::ClapHost;
 use dawsome_host_common::catalogue::{FileStatus, PluginFormat};
@@ -61,13 +77,16 @@ use dawsome_host_vst3::Vst3Host;
 use dawsome_media::decode::{self, DecodeError};
 use dawsome_media::export::{self, Report};
 use dawsome_media::record::monitor_ring;
-use dawsome_media::{BitDepth, Dither, Encoding, MediaSounds, Playback, Sink, WriteError};
+use dawsome_media::{
+    onsets, tempo, BitDepth, Dither, Encoding, MediaSounds, Playback, Sink, WriteError,
+};
 use thiserror::Error;
 
 const USAGE: &str = "usage: dawsome render <project.json> <out.wav|out.mp3> [--song | --pattern NAME]
                       [--channel NAME [--once]] [--block N] [--bars N] [--bits 16|24|32f]
                       [--no-dither] [--stream-threshold FRAMES] [--plugin-path DIR].. [--cache FILE]
                       [--cache-dir DIR] [--input-feed FILE] [--midi-out-log FILE]
+                      [--report FILE]
        dawsome scan [--plugin-path DIR].. [--cache FILE] [--force]
        dawsome smf-import <project.json> <file.mid> <out.json> [--pattern P] [--channel C]
        dawsome smf-export <project.json> <out.mid> [--pattern P] [--channel C]
@@ -78,6 +97,9 @@ const USAGE: &str = "usage: dawsome render <project.json> <out.wav|out.mp3> [--s
        dawsome jam <project.json> <out.json> --genre GENRE [--key ROOT --scale SCALE]
                    [--bars 4|8] [--seed N] --role N=ROLE.. [--range N=LO-HI]..
                    [--sustained N].. [--auto-tempo] [--print]
+       dawsome onsets <sound | project.json --channel ID> [--sensitivity N]
+                      [--slice-markers] [--json]
+       dawsome tempo <sound | project.json --channel ID> [--song-tempo BPM] [--json]
        dawsome --version
   --song         play the playlist from tick 0 instead of looping pattern 1
   --pattern NAME  (render) loop the pattern of this name instead of pattern 1
@@ -105,6 +127,13 @@ const USAGE: &str = "usage: dawsome render <project.json> <out.wav|out.mp3> [--s
                  were dropped and note offs lost; the render ends with Stop, which ends the
                  notes still sounding. No MIDI port is opened. With it --block is at most
                  4096, the messages the log's ring holds between two reads
+  --report       write the render's loudness and peaks to FILE, as one line of JSON: the
+                 sample rate, frames and seconds, the integrated loudness (LUFS), the loudness
+                 range (LU), the true peak (dBTP) and the sample peak (dBFS), measured as
+                 ITU-R BS.1770-5 and EBU Tech 3341 and 3342 say, on the frames as rendered
+                 (before a 16 or 24-bit or MP3 file rounds them); null where there is no value
+                 (silence, or less than a gate needs); and how many samples were not numbers
+                 (NaN or infinite: each measured as silence, with a warning)
   --plugin-path  look for CLAP and VST3 plugins here instead of the standard folders
                  (~/.clap and /usr/lib/clap, ~/.vst3, /usr/lib64/vst3, /usr/lib/vst3,
                  /usr/local/lib64/vst3 and /usr/local/lib/vst3; %COMMONPROGRAMFILES%\\CLAP,
@@ -183,6 +212,8 @@ struct RenderArgs {
     input_feed: Option<PathBuf>,
     /// Where the MIDI outs' messages are written; `None`: nowhere.
     midi_out_log: Option<PathBuf>,
+    /// Where the loudness report is written; `None`: nothing is measured.
+    report: Option<PathBuf>,
 }
 
 /// The arguments of `dawsome smf-import` and `dawsome smf-export`: the project, the other
@@ -243,6 +274,8 @@ struct RenderJob<'a> {
     feeds: InputFeeds,
     /// Where the MIDI outs' messages are written; `None`: nowhere.
     midi_out_log: Option<&'a Path>,
+    /// Where the loudness report is written; `None`: nothing is measured.
+    report: Option<&'a Path>,
 }
 
 /// Where plugins are looked for and the catalogue is kept, from `--plugin-path` and `--cache`.
@@ -311,6 +344,12 @@ enum CliError {
     LoadProject { path: PathBuf, source: LoadError },
     #[error("refusing to write {}: it is also an input file of this project", .path.display())]
     OutputIsInput { path: PathBuf },
+    #[error(
+        "refusing to write {} twice: the output, --midi-out-log and --report each need a file of \
+         its own",
+        .path.display()
+    )]
+    OutputTwice { path: PathBuf },
     #[error("--bars {bars} is too long for one WAV file (4 GiB at most)")]
     TooLong { bars: u32 },
     #[error("cannot write {}: {source}", .path.display())]
@@ -357,6 +396,16 @@ enum CliError {
     EmptySong { path: PathBuf },
     #[error("cannot make the folder {}: {source}", .path.display())]
     Folder { path: PathBuf, source: io::Error },
+    #[error("cannot read the sound {}: {source}", .path.display())]
+    Sound { path: PathBuf, source: DecodeError },
+    #[error("project {}: channel {id} plays no sound file of its own", .path.display())]
+    NoSoundFile { path: PathBuf, id: u32 },
+    #[error("project {}: channel {id}'s sound cannot be read: {reason}", .path.display())]
+    UnreadableSound {
+        path: PathBuf,
+        id: u32,
+        reason: String,
+    },
     #[error("cannot read the input feed {}: {source}", .path.display())]
     Feed { path: PathBuf, source: DecodeError },
     #[error("the input feed {} is at {rate} Hz and the project at {project} Hz; a feed plays at the project's rate (it is not resampled)", .path.display())]
@@ -393,6 +442,12 @@ fn main() -> ExitCode {
             parse_export_args(args, "export-dawproject").and_then(|args| export_dawproject(&args))
         }
         Some(command) if command == "jam" => parse_jam_args(args).and_then(|args| run_jam(&args)),
+        Some(command) if command == "onsets" => {
+            parse_onsets_args(args).and_then(|args| run_onsets(&args))
+        }
+        Some(command) if command == "tempo" => {
+            parse_tempo_args(args).and_then(|args| run_tempo(&args))
+        }
         Some(command) if command == "scan" => {
             let mut args = args.peekable();
             if args.next_if(|arg| arg == "--child").is_some() {
@@ -455,6 +510,7 @@ fn parse_render_args(mut args: impl Iterator<Item = OsString>) -> Result<RenderA
     let mut cache_dir = None;
     let mut input_feed = None;
     let mut midi_out_log = None;
+    let mut report = None;
     while let Some(arg) = args.next() {
         if plugins.take(&arg, &mut args)? {
             continue;
@@ -472,6 +528,11 @@ fn parse_render_args(mut args: impl Iterator<Item = OsString>) -> Result<RenderA
                 .ok_or_else(|| usage("--midi-out-log needs a file"))?;
             if midi_out_log.replace(PathBuf::from(file)).is_some() {
                 return Err(usage("--midi-out-log was given twice"));
+            }
+        } else if arg == "--report" {
+            let file = args.next().ok_or_else(|| usage("--report needs a file"))?;
+            if report.replace(PathBuf::from(file)).is_some() {
+                return Err(usage("--report was given twice"));
             }
         } else if arg == "--cache-dir" {
             let dir = args
@@ -565,6 +626,7 @@ fn parse_render_args(mut args: impl Iterator<Item = OsString>) -> Result<RenderA
         cache_dir,
         input_feed,
         midi_out_log,
+        report,
     })
 }
 
@@ -624,6 +686,273 @@ fn parse_export_args(
         ))
     })?;
     Ok(ExportArgs { project, out })
+}
+
+/// `dawsome onsets`' arguments: a sound file, or a project and one of its channels.
+struct OnsetsArgs {
+    path: PathBuf,
+    channel: Option<ChannelId>,
+    sensitivity: u8,
+    slice_markers: bool,
+    json: bool,
+}
+
+fn parse_onsets_args(mut args: impl Iterator<Item = OsString>) -> Result<OnsetsArgs, CliError> {
+    let mut paths = Vec::new();
+    let mut parsed = OnsetsArgs {
+        path: PathBuf::new(),
+        channel: None,
+        sensitivity: DEFAULT_SENSITIVITY,
+        slice_markers: false,
+        json: false,
+    };
+    while let Some(arg) = args.next() {
+        let mut value = |flag: &str| {
+            args.next()
+                .map(|value| value.to_string_lossy().into_owned())
+                .ok_or_else(|| usage(&format!("{flag} needs a value")))
+        };
+        if arg == "--channel" {
+            let id = value("--channel")?;
+            let id = id
+                .parse()
+                .map_err(|_| usage(&format!("--channel takes a channel ID, not '{id}'")))?;
+            parsed.channel = Some(ChannelId(id));
+        } else if arg == "--sensitivity" {
+            let words = value("--sensitivity")?;
+            parsed.sensitivity = words
+                .parse()
+                .ok()
+                .filter(|&sensitivity| sensitivity <= MAX_SENSITIVITY)
+                .ok_or_else(|| {
+                    usage(&format!(
+                        "--sensitivity takes 0 to {MAX_SENSITIVITY}, not '{words}'"
+                    ))
+                })?;
+        } else if arg == "--slice-markers" {
+            parsed.slice_markers = true;
+        } else if arg == "--json" {
+            parsed.json = true;
+        } else if arg.to_string_lossy().starts_with('-') {
+            return Err(usage(&format!(
+                "unknown option '{}'",
+                arg.to_string_lossy()
+            )));
+        } else {
+            paths.push(PathBuf::from(arg));
+        }
+    }
+    let [path] = <[PathBuf; 1]>::try_from(paths).map_err(|paths| {
+        usage(&format!(
+            "onsets takes 1 path (a sound, or a project with --channel), got {}",
+            paths.len()
+        ))
+    })?;
+    parsed.path = path;
+    Ok(parsed)
+}
+
+/// The frames `dawsome onsets` reads: interleaved, their sides, their rate, and the slice
+/// markers placed by hand on them (a channel's; none for a file).
+struct OnsetSound {
+    samples: Vec<f32>,
+    sides: u8,
+    rate: u32,
+    hand: Vec<u64>,
+}
+
+/// The sound `args` names: the file at its own rate (its first two sides, as a channel plays
+/// it), or the channel's sound through its edits at the project's rate, as the sample editor
+/// shows it.
+fn onset_sound(args: &OnsetsArgs) -> Result<OnsetSound, CliError> {
+    let Some(id) = args.channel else {
+        let decoded = decode::decode(&args.path).map_err(|source| CliError::Sound {
+            path: args.path.clone(),
+            source,
+        })?;
+        let sides = decoded.channels.clamp(1, 2);
+        let samples = decoded
+            .samples
+            .chunks(decoded.channels.max(1))
+            .flat_map(|frame| frame.iter().take(sides).copied())
+            .collect();
+        return Ok(OnsetSound {
+            samples,
+            sides: u8::try_from(sides).unwrap_or(2),
+            rate: decoded.sample_rate,
+            hand: Vec::new(),
+        });
+    };
+    let project = load_project(&args.path)?;
+    let channel = project
+        .channels
+        .get(&id)
+        .ok_or_else(|| CliError::NoChannel {
+            path: args.path.clone(),
+            id: id.0,
+        })?;
+    if !channel.plays_a_file() || channel.sample.as_os_str().is_empty() {
+        return Err(CliError::NoSoundFile {
+            path: args.path.clone(),
+            id: id.0,
+        });
+    }
+    let dir = args.path.parent().unwrap_or(Path::new(""));
+    let loaded = dawsome_media::load_channel_sample(dir, &channel.sample, project.sample_rate);
+    if loaded.file_rate.is_none() {
+        let reason = loaded
+            .notices
+            .first()
+            .map_or_else(|| "it holds no sound".to_owned(), ToString::to_string);
+        return Err(CliError::UnreadableSound {
+            path: args.path.clone(),
+            id: id.0,
+            reason,
+        });
+    }
+    let sides = loaded.buffer.channels().clamp(1, 2);
+    let mut samples = loaded.buffer.samples().to_vec();
+    for op in &channel.edits.ops {
+        apply_in_place(&mut samples, usize::from(sides), op);
+    }
+    Ok(OnsetSound {
+        samples,
+        sides,
+        rate: project.sample_rate,
+        hand: channel.edits.markers.clone(),
+    })
+}
+
+fn run_onsets(args: &OnsetsArgs) -> Result<(), CliError> {
+    let sound = onset_sound(args)?;
+    let rise = onsets::rise_at(args.sensitivity);
+    let hits = onsets::Energies::of_samples(&sound.samples, sound.sides).pick(rise);
+    let found = args.slice_markers.then(|| {
+        let reach = marker_snap_reach(sound.rate);
+        let snapped = onsets::snapped(&hits, &sound.samples, sound.sides, reach);
+        let frames = (sound.samples.len() / usize::from(sound.sides)) as u64;
+        sound_edits::found_markers(snapped, &sound.hand, sound.rate, frames)
+    });
+    let mut out = String::new();
+    if args.json {
+        let hits: Vec<serde_json::Value> = hits
+            .iter()
+            .map(|hit| serde_json::json!({ "frame": hit.frame, "strength": hit.strength }))
+            .collect();
+        let mut printed = serde_json::json!({
+            "sensitivity": args.sensitivity,
+            "rise": rise,
+            "rate": sound.rate,
+            "hits": hits,
+        });
+        if let Some(found) = &found {
+            printed["slice_markers"] = serde_json::json!(found.frames);
+            printed["found"] = serde_json::json!(found.found);
+        }
+        out.push_str(&printed.to_string());
+        out.push('\n');
+    } else {
+        let frames: Vec<u64> = match &found {
+            Some(found) => found.frames.clone(),
+            None => hits.iter().map(|hit| hit.frame).collect(),
+        };
+        for frame in frames {
+            out.push_str(&format!("{frame}\n"));
+        }
+    }
+    io::stdout()
+        .write_all(out.as_bytes())
+        .map_err(|source| CliError::WriteFile {
+            path: PathBuf::from("<stdout>"),
+            source,
+        })
+}
+
+/// `dawsome tempo`'s arguments: a sound or a project's channel (as `onsets` reads it), the
+/// song's tempo the half/double rule reads by, and the output's form.
+struct TempoArgs {
+    sound: OnsetsArgs,
+    song: Option<MilliBpm>,
+}
+
+fn parse_tempo_args(args: impl Iterator<Item = OsString>) -> Result<TempoArgs, CliError> {
+    let mut song = None;
+    let mut rest = Vec::new();
+    let mut args = args.peekable();
+    while let Some(arg) = args.next() {
+        if arg == "--song-tempo" {
+            let words = args
+                .next()
+                .map(|value| value.to_string_lossy().into_owned())
+                .ok_or_else(|| usage("--song-tempo needs a value"))?;
+            let tempo = words
+                .parse::<f64>()
+                .ok()
+                .and_then(MilliBpm::from_bpm)
+                .filter(|tempo| TEMPO_RANGE.contains(&tempo.0))
+                .ok_or_else(|| {
+                    usage(&format!("--song-tempo takes a tempo in BPM, not '{words}'"))
+                })?;
+            song = Some(tempo);
+        } else if arg == "--sensitivity" || arg == "--slice-markers" {
+            return Err(usage(&format!(
+                "unknown option '{}'",
+                arg.to_string_lossy()
+            )));
+        } else {
+            rest.push(arg);
+        }
+    }
+    let sound = parse_onsets_args(rest.into_iter()).map_err(|error| match error {
+        CliError::Usage(text) => usage(&text.replace("onsets takes", "tempo takes")),
+        other => other,
+    })?;
+    Ok(TempoArgs { sound, song })
+}
+
+fn run_tempo(args: &TempoArgs) -> Result<(), CliError> {
+    let sound = onset_sound(&args.sound)?;
+    // The song a file's reading is asked for: 120 BPM in 4/4 at 96 ticks a beat, as a new
+    // project is; a channel's, its project's tempo and signature at the start.
+    let (tempo, bar_ticks, ppq) = match args.sound.channel {
+        Some(_) => {
+            let project = load_project(&args.sound.path)?;
+            let bar = project.time_signature.bar_ticks(project.ppq).0;
+            (project.tempo, bar, project.ppq)
+        }
+        None => (MilliBpm(120_000), 384, 96),
+    };
+    let song = args.song.unwrap_or(tempo);
+    let (_, analysis) = tempo::of_samples(&sound.samples, sound.sides, sound.rate);
+    let frames = (sound.samples.len() / usize::from(sound.sides.max(1))) as u64;
+    let part = tempo::Part { start: 0, frames };
+    let reading = analysis.read(part, song.0, bar_ticks, u32::from(ppq));
+    let out = if args.sound.json {
+        serde_json::json!({
+            "level": reading.level.word(),
+            "source": reading.source.word(),
+            "mbpm": reading.mbpm,
+            "ticks": reading.ticks,
+            "rate": sound.rate,
+            "song_mbpm": song.0,
+        })
+        .to_string()
+    } else {
+        let or_dash = |value: Option<String>| value.unwrap_or_else(|| "-".to_owned());
+        format!(
+            "{} {} {} {}",
+            or_dash(reading.mbpm.map(|mbpm| mbpm.to_string())),
+            reading.level.word(),
+            reading.source.word(),
+            or_dash(reading.ticks.map(|ticks| ticks.to_string())),
+        )
+    };
+    io::stdout()
+        .write_all(format!("{out}\n").as_bytes())
+        .map_err(|source| CliError::WriteFile {
+            path: PathBuf::from("<stdout>"),
+            source,
+        })
 }
 
 fn parse_jam_args(mut args: impl Iterator<Item = OsString>) -> Result<JamArgs, CliError> {
@@ -1015,9 +1344,26 @@ fn render(args: &RenderArgs) -> Result<(), CliError> {
             .chain(args.input_feed.clone())
             .chain(dawsome_media::input_files(&project, base))
     };
-    for out in iter::once(&args.out).chain(&args.midi_out_log) {
+    for out in iter::once(&args.out)
+        .chain(&args.midi_out_log)
+        .chain(&args.report)
+    {
         if let Some(path) = dawsome_media::overwritten_input(out, inputs()) {
             return Err(CliError::OutputIsInput { path });
+        }
+    }
+    let outputs: Vec<&PathBuf> = iter::once(&args.out)
+        .chain(&args.midi_out_log)
+        .chain(&args.report)
+        .collect();
+    for (at, first) in outputs.iter().enumerate() {
+        if let Some(second) = outputs[at + 1..]
+            .iter()
+            .find(|second| dawsome_media::same_file(first, second))
+        {
+            return Err(CliError::OutputTwice {
+                path: second.to_path_buf(),
+            });
         }
     }
     let feeds = match &args.input_feed {
@@ -1082,6 +1428,7 @@ fn render(args: &RenderArgs) -> Result<(), CliError> {
         cache_dir: args.cache_dir.clone(),
         feeds,
         midi_out_log: args.midi_out_log.as_deref(),
+        report: args.report.as_deref(),
     })
 }
 
@@ -1119,6 +1466,7 @@ fn render_project(job: RenderJob<'_>) -> Result<(), CliError> {
         cache_dir,
         feeds,
         midi_out_log,
+        report,
     } = job;
     let sample_rate = project.sample_rate;
     let hosts = plugin_hosts(project, plugins)?;
@@ -1188,6 +1536,7 @@ fn render_project(job: RenderJob<'_>) -> Result<(), CliError> {
         frames,
         block,
         sink,
+        report.map(|_| Loudness::new(sample_rate)),
         &mut || {
             if let Some(reader) = midi_out.as_mut() {
                 reader.read_into(&mut sent);
@@ -1212,6 +1561,17 @@ fn render_project(job: RenderJob<'_>) -> Result<(), CliError> {
     }
     rendered.sink.finish().map_err(write_error)?;
     stopped?;
+    if let (Some(path), Some(loudness)) = (report, &rendered.loudness) {
+        let summary = loudness.summary();
+        if summary.non_finite_samples > 0 {
+            eprintln!(
+                "dawsome: warning: {} samples of the render are not numbers (NaN or infinite); \
+                 the report measured them as silence",
+                summary.non_finite_samples
+            );
+        }
+        write_file(path, loudness_report(sample_rate, &summary).as_bytes())?;
+    }
     if let (Some(path), Some(reader)) = (midi_out_log, midi_out.as_mut()) {
         reader.read_into(&mut sent);
         write_file(path, reader.log(&sent).as_bytes())?;
@@ -1220,6 +1580,39 @@ fn render_project(job: RenderJob<'_>) -> Result<(), CliError> {
     drop(rendered.player);
     pump(failures.as_mut());
     Ok(())
+}
+
+/// The `--report` of a render at `rate`: one line of JSON, its fields in this order, null where
+/// the summary has no value. Numbers are serde's shortest form that reads back as the same f64.
+fn loudness_report(rate: u32, summary: &Summary) -> String {
+    let fields = [
+        ("format", serde_json::json!(1)),
+        ("sample_rate", serde_json::json!(rate)),
+        ("frames", serde_json::json!(summary.frames)),
+        ("seconds", serde_json::json!(summary.seconds)),
+        (
+            "integrated_lufs",
+            serde_json::json!(summary.integrated_lufs),
+        ),
+        (
+            "loudness_range_lu",
+            serde_json::json!(summary.loudness_range_lu),
+        ),
+        ("true_peak_dbtp", serde_json::json!(summary.true_peak_dbtp)),
+        (
+            "sample_peak_dbfs",
+            serde_json::json!(summary.sample_peak_dbfs),
+        ),
+        (
+            "non_finite_samples",
+            serde_json::json!(summary.non_finite_samples),
+        ),
+    ];
+    let fields: Vec<String> = fields
+        .iter()
+        .map(|(key, value)| format!("\"{key}\":{value}"))
+        .collect();
+    format!("{{{}}}\n", fields.join(","))
 }
 
 /// The feeds the input channels of `project` play: the sound file at `path` standing in for
@@ -1530,6 +1923,7 @@ fn export_stems(args: &StemsArgs) -> Result<(), CliError> {
             cache_dir: args.cache_dir.clone(),
             feeds: InputFeeds::new(),
             midi_out_log: None,
+            report: None,
         })?;
     }
     finish_report(&Report {

@@ -163,3 +163,150 @@ fn e1_the_editor_draws_two_lanes_the_selection_and_its_foot_line() {
         "on the window's ground"
     );
 }
+
+// E2: the editor at its first size on p41_at_markers_plain's audio clip's sound (gen_p38's
+// ramp, 60000 frames, slice markers at 500, 12000, 20100, 33333, 45000 and 55000, gen_p41),
+// fitted. Each marker's handle: a disc in the accent at the lanes' top over its frame's x, on a
+// ring of the window's ground (the row out from the disc's edge darker than the lane); its line dashed
+// down the lanes in the accent's warmth, with gaps, so it reads as neither a selection's edge
+// nor Play's position (whole lines); the lanes between two markers unlit.
+#[test]
+#[ignore = "needs a screenshot of the sample editor (--open-sample-editor channel:1 --screenshot-window sample-editor on p41_at_markers_plain.json): scripts/ui-check.sh takes one and runs this"]
+fn e2_the_editor_draws_each_slice_marker_as_a_ringed_handle_over_a_dashed_line() {
+    use crate::ui::playlist_layout::{FADE_HANDLE, HANDLE_RING};
+    let shot = read_ui_shot();
+    let size = (
+        shot.width as f32 / shot.scale,
+        shot.height as f32 / shot.scale,
+    );
+    assert_eq!(size, (WINDOW_SIZE.width, WINDOW_SIZE.height));
+    let area = waveform_area(WINDOW_SIZE);
+    let view = View::fit(60_000, area.width);
+    let lanes_bottom = area.y + area.height;
+    for marker in [500, 12_000, 20_100, 33_333, 45_000, 55_000] {
+        let x = area.x
+            + sample_view::marker_x(&view, marker)
+                .expect("in view")
+                .round();
+        let centre = Point::new(x, area.y + sample_view::MARKER_HANDLE_Y);
+        let disc = shot.pixel(centre);
+        println!("marker {marker}: disc {disc:02X?} at {centre:?}");
+        assert!(
+            near(disc, rgb8(style::accent()), DOT),
+            "marker {marker}'s disc"
+        );
+        // The 1 px ring lies across two pixel rows at this scale, each half ring: the row just
+        // out from the disc's edge is the ring over the lane, neither the lane's ground nor
+        // the accent.
+        let ring = shot.pixel(Point::new(x, centre.y - FADE_HANDLE / 2.0 - HANDLE_RING));
+        println!("marker {marker}: ring {ring:02X?}");
+        assert!(
+            !near(ring, rgb8(style::AUDIO_BODY), FACE) && !near(ring, rgb8(style::accent()), DOT),
+            "marker {marker}'s ring darkens the lane round its disc"
+        );
+        let top = centre.y + 8.0;
+        let (mut lit, mut rows) = (0, 0);
+        let mut y = top;
+        while y < lanes_bottom - 2.0 {
+            rows += 1;
+            if shot.count_matching((x - 1.0)..(x + 1.0), y..(y + 1.0), warm) > 0 {
+                lit += 1;
+            }
+            y += 1.0;
+        }
+        println!("marker {marker}: {lit} of {rows} rows of its line warm");
+        assert!(lit * 3 > rows, "marker {marker}'s line is drawn");
+        assert!(
+            lit * 4 < rows * 3,
+            "marker {marker}'s line is dashed, not whole"
+        );
+    }
+    let between = shot.pixel(Point::new(
+        area.x + view.x_of(16_000.0),
+        lanes_bottom - area.height / 4.0,
+    ));
+    assert!(!warm(between), "between markers the lane is unlit");
+}
+
+/// e3's shot: gen_p42's drums with two slice markers placed by hand and those Find hits found at
+/// `case` (`p42_drums_<case>.json`, as p42_expected.json's "shots" lists them).
+fn found_hits_shot(case: &str) {
+    use crate::ui::playlist_layout::FADE_HANDLE;
+    use crate::ui::sample_editor::FOUND_RING;
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/p42_expected.json");
+    let text = std::fs::read_to_string(path).expect("p42_expected.json");
+    let want: serde_json::Value = serde_json::from_str(&text).expect("parses");
+    let frames = |key: &str| -> Vec<u64> {
+        want["shots"][case][key]
+            .as_array()
+            .expect("frames")
+            .iter()
+            .map(|frame| frame.as_u64().expect("a frame"))
+            .collect()
+    };
+    let shot = read_ui_shot();
+    let size = (
+        shot.width as f32 / shot.scale,
+        shot.height as f32 / shot.scale,
+    );
+    assert_eq!(size, (WINDOW_SIZE.width, WINDOW_SIZE.height));
+    let area = waveform_area(WINDOW_SIZE);
+    let view = View::fit(96_000, area.width);
+    let centre_of = |marker: u64| {
+        let x = sample_view::marker_x(&view, marker)
+            .expect("in view")
+            .round();
+        Point::new(area.x + x, area.y + sample_view::MARKER_HANDLE_Y)
+    };
+    for marker in frames("hand") {
+        let disc = shot.pixel(centre_of(marker));
+        println!("hand marker {marker}: disc {disc:02X?}");
+        assert!(
+            near(disc, rgb8(style::accent()), DOT),
+            "hand marker {marker}'s disc"
+        );
+    }
+    let mut probed = 0;
+    for marker in frames("found") {
+        let centre = centre_of(marker);
+        // A disc at the window's edge is half drawn: those inside it alone.
+        if centre.x < area.x + FADE_HANDLE || centre.x > area.x + area.width - FADE_HANDLE {
+            continue;
+        }
+        let hollow = shot.pixel(centre);
+        let ring = shot.pixel(Point::new(
+            centre.x,
+            centre.y - FADE_HANDLE / 2.0 + FOUND_RING / 2.0,
+        ));
+        println!("found marker {marker}: centre {hollow:02X?}, ring {ring:02X?}");
+        assert!(
+            near(hollow, rgb8(style::palette().bg), DOT),
+            "found marker {marker}'s handle is hollow"
+        );
+        assert!(
+            near(ring, rgb8(style::found_marker()), DOT),
+            "found marker {marker}'s ring in the dimmed accent"
+        );
+        assert!(
+            !near(ring, rgb8(style::accent()), DOT),
+            "found marker {marker} tells from a hand-placed one"
+        );
+        probed += 1;
+    }
+    assert!(probed > 3, "found markers probed: {probed}");
+}
+
+// e3: after Find hits, the hand-placed slice markers' handles are discs in the accent and the
+// found ones' hollow rings in the dimmed accent (`style::found_marker`), at 50 and at 90.
+#[test]
+#[ignore = "needs a screenshot of the sample editor on p42_drums_50.json: scripts/ui-check.sh takes one and runs this"]
+fn e3_found_hits_at_50_are_hollow_and_dimmer_than_hand_placed_markers() {
+    found_hits_shot("50");
+}
+
+#[test]
+#[ignore = "needs a screenshot of the sample editor on p42_drums_90.json: scripts/ui-check.sh takes one and runs this"]
+fn e3_found_hits_at_90_are_hollow_and_dimmer_than_hand_placed_markers() {
+    found_hits_shot("90");
+}

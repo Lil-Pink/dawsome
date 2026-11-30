@@ -84,6 +84,8 @@ pub enum ShotWindow {
     Settings,
     /// The Help window.
     Help,
+    /// The Meters window.
+    Meters,
     /// The parameter window.
     Params,
     /// The sample editor.
@@ -105,6 +107,8 @@ pub struct Windows {
     pub settings: Option<window::Id>,
     /// The Help window, while it is open.
     pub help: Option<window::Id>,
+    /// The Meters window, while it is open.
+    pub meters: Option<window::Id>,
     /// The Jam window, while it is open.
     pub jam: Option<window::Id>,
     /// The parameter window, while it is open.
@@ -229,6 +233,12 @@ impl Runner {
                         Some(id) => Task::done(Some(id)),
                         None => {
                             return self.fail("there is no Help window to take a screenshot of")
+                        }
+                    },
+                    (ShotWindow::Meters, _) => match windows.meters {
+                        Some(id) => Task::done(Some(id)),
+                        None => {
+                            return self.fail("there is no Meters window to take a screenshot of")
                         }
                     },
                     (ShotWindow::Jam, _) => match windows.jam {

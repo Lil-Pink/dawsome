@@ -76,7 +76,7 @@ pub struct Region {
 
 impl Region {
     /// A region of `sample` with every opcode at its default.
-    fn new(at: Location) -> Self {
+    pub(crate) fn new(at: Location) -> Self {
         Self {
             sample: String::new(),
             lokey: 0,

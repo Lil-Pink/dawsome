@@ -295,10 +295,11 @@ fn settle(host: &Vst3Host, ms: u64) {
     }
 }
 
-fn fetched(folder: &str, binary: &str, fetch: &str) -> Option<PathBuf> {
+/// `folder` when it is fetched and holds `binary`; `test` says it skipped when it is not.
+fn fetched(test: &str, folder: &str, binary: &str, fetch: &str) -> Option<PathBuf> {
     let found = test_plugins::fetched(folder, binary);
     if found.is_none() {
-        println!("skipped: {folder} is not fetched ({fetch})");
+        test_plugins::skipped(test, folder, &format!("{folder} is not fetched ({fetch})"));
     }
     found
 }
@@ -307,6 +308,7 @@ fn fetched(folder: &str, binary: &str, fetch: &str) -> Option<PathBuf> {
 #[ignore = "opens a plugin's window: scripts/ui-check.sh runs it in a graphical session"]
 fn surge_xt_opens_its_editor() {
     let Some(dir) = fetched(
+        "surge_xt_opens_its_editor",
         "surge/linux-x86_64-vst3",
         "Surge XT.vst3/Contents/x86_64-linux/Surge XT.so",
         "scripts/fetch-surge.sh --vst3",
@@ -324,6 +326,7 @@ fn surge_xt_opens_its_editor() {
 #[ignore = "opens a plugin's window: scripts/ui-check.sh runs it in a graphical session"]
 fn dexed_opens_its_editor() {
     let Some(dir) = fetched(
+        "dexed_opens_its_editor",
         "vst3-test/dexed",
         "Dexed.vst3/Contents/x86_64-linux/Dexed.so",
         "scripts/fetch-vst3-test-plugins.sh",
@@ -344,6 +347,7 @@ fn dexed_opens_its_editor() {
 #[ignore = "opens a plugin's window: scripts/ui-check.sh runs it in a graphical session"]
 fn js80p_opens_its_editor() {
     let Some(dir) = fetched(
+        "js80p_opens_its_editor",
         "vst3-test/js80p",
         "js80p.vst3/Contents/x86_64-linux/js80p.so",
         "scripts/fetch-vst3-test-plugins.sh",
@@ -364,6 +368,7 @@ fn js80p_opens_its_editor() {
 #[ignore = "opens a plugin's window: scripts/ui-check.sh runs it in a graphical session"]
 fn dpf_3_band_eq_opens_its_editor() {
     let Some(dir) = fetched(
+        "dpf_3_band_eq_opens_its_editor",
         "vst3-test/dpf",
         "3BandEQ.vst3/Contents/x86_64-linux/3BandEQ.so",
         "scripts/fetch-vst3-test-plugins.sh",
@@ -388,7 +393,11 @@ fn lsp_limiter_stereo_opens_its_editor() {
         .join("Contents/x86_64-linux/lsp-plugins.so")
         .is_file()
     {
-        println!("skipped: LSP's VST3 plugins are not installed in /usr/lib/vst3");
+        test_plugins::skipped(
+            "lsp_limiter_stereo_opens_its_editor",
+            "/usr/lib/vst3/lsp-plugins.vst3",
+            "LSP's VST3 plugins are not installed in /usr/lib/vst3",
+        );
         return;
     }
     if !in_temp_home("lsp_limiter_stereo_opens_its_editor") {

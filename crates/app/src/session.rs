@@ -342,9 +342,17 @@ impl Session {
     /// it changed to the player. An edit that changed nothing records no step: one would empty
     /// the redo stack and make a saved document dirty.
     pub fn apply(&mut self, edit: Edit) -> Result<(), SessionError> {
+        let name = edit_names::name(&edit);
+        self.apply_as(edit, name)
+    }
+
+    /// As [`apply`](Self::apply), the step named `name`: a command whose edit is a transaction
+    /// of other kinds of edit (Split and Chop resize a clip and place others) names its step
+    /// after itself.
+    pub fn apply_as(&mut self, edit: Edit, name: &'static str) -> Result<(), SessionError> {
         let inverse = self.apply_live(edit.clone())?;
         if !edit::changed_nothing(&edit, &inverse) {
-            self.history.record_as(inverse, edit_names::name(&edit));
+            self.history.record_as(inverse, name);
         }
         Ok(())
     }
@@ -453,6 +461,21 @@ impl Session {
     /// The loudest sample `insert` put out on each side since this was last asked.
     pub fn take_peak(&self, insert: InsertId) -> [f32; 2] {
         self.link.take_peak(insert)
+    }
+
+    /// Moves the master meter's records the player made since the last read into `out`
+    /// ([`RealtimeLink::read_meter_records`]); returns how many.
+    pub fn read_meter_records(
+        &mut self,
+        out: &mut Vec<dawsome_engine::dsp::loudness::Record>,
+    ) -> usize {
+        self.link.read_meter_records(out)
+    }
+
+    /// Hands each of the master's frames the player put on the spectrum ring since the last
+    /// read to `frame`, oldest first ([`RealtimeLink::read_spectrum`]).
+    pub fn read_spectrum(&mut self, frame: impl FnMut([f32; 2])) {
+        self.link.read_spectrum(frame);
     }
 
     /// Undoes the newest edit. Returns whether there was one.
@@ -710,6 +733,12 @@ impl Session {
     #[cfg(test)]
     pub fn plans_sent(&self) -> usize {
         self.plans_sent
+    }
+
+    /// How many times the compiler made a sampler's slices into zones.
+    #[cfg(test)]
+    pub fn slices_made(&self) -> u64 {
+        self.compiler.slices_made()
     }
 
     #[cfg(test)]

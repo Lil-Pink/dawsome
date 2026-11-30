@@ -83,6 +83,13 @@ pub fn shaded(color: Color) -> Color {
     Color::from_rgb8(lift(r), lift(g), lift(b))
 }
 
+/// A found slice marker's colour (one Find hits placed): the accent mixed half into the ground
+/// the handles ring in, so a hand-placed marker in the accent stands out from it in every theme
+/// and with an accent of the user's own.
+pub fn found_marker() -> Color {
+    mix(accent(), palette().bg, 1, 2)
+}
+
 /// A grid row past the pattern's end: each channel times 0.6.
 pub fn dimmed(row: Color) -> Color {
     mix(row, Color::BLACK, 6, 10)

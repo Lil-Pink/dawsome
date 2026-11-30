@@ -488,6 +488,21 @@ pub fn first_tick_at_or_after(
         .map(Ticks)
 }
 
+/// The last tick that falls at or before absolute sample `sample`: the tick before the first
+/// one at or after `sample + 1` ([`first_tick_at_or_after`]), so `tick_to_sample(t) <= sample <
+/// tick_to_sample(t + 1)`. Where a slice marker's cut lands: at or before its hit, the attack
+/// whole. `None` as [`first_tick_at_or_after`] gives it, and for `sample` = `u64::MAX`.
+pub fn last_tick_at_or_before(
+    sample: u64,
+    sample_rate: u32,
+    tempo: MilliBpm,
+    ppq: u16,
+) -> Option<Ticks> {
+    let after = first_tick_at_or_after(sample.checked_add(1)?, sample_rate, tempo, ppq)?;
+    // The first tick at or after sample 1 or later is 1 or later: tick 0 lands at sample 0.
+    Some(Ticks(after.0 - 1))
+}
+
 /// `value` ticks at `from` PPQ as ticks at `to` PPQ, rounded half up:
 /// `floor(value · to / from + 1/2)`. Every file format read at another PPQ goes through this
 /// one rule. `None` for a `from` of 0 or an answer past `u64::MAX`.
@@ -672,6 +687,32 @@ mod tests {
         }
         assert_eq!(first_tick_at_or_after(1, 0, bpm(120), PPQ), None);
         assert_eq!(first_tick_at_or_after(1, 44100, MilliBpm(0), PPQ), None);
+    }
+
+    // At 174.5 BPM and 48 kHz s(t) = floor(t * 30000 / 1745) (gen_p41_expected.py states it):
+    // tick 48511 lands on sample 8340000 exactly (the tick rule's own case), so 8340000 and
+    // 8340001 belong to it and 8339999 to the tick before; 0 to tick 0. Swept, the defining
+    // property s(t) <= sample < s(t + 1) where ticks are no whole number of samples.
+    #[test]
+    fn last_tick_at_or_before_mirrors_the_first_after() {
+        let tempo = MilliBpm(174_500);
+        let at_or_before = |sample| last_tick_at_or_before(sample, 48000, tempo, PPQ);
+        assert_eq!(at_or_before(8_340_000), Some(Ticks(48_511)));
+        assert_eq!(at_or_before(8_340_001), Some(Ticks(48_511)));
+        assert_eq!(at_or_before(8_339_999), Some(Ticks(48_510)));
+        assert_eq!(at_or_before(0), Some(Ticks(0)));
+        for (rate, tempo) in [(48000, tempo), (44100, MilliBpm(93_217))] {
+            let at = |t: i64| tick_to_sample(Ticks(t), rate, tempo, PPQ).expect("in range");
+            for sample in (0..200_000).step_by(37) {
+                let tick = last_tick_at_or_before(sample, rate, tempo, PPQ).expect("in range");
+                assert!(
+                    at(tick.0) <= sample && sample < at(tick.0 + 1),
+                    "{rate}: {sample}"
+                );
+            }
+        }
+        assert_eq!(last_tick_at_or_before(u64::MAX, 48000, tempo, PPQ), None);
+        assert_eq!(last_tick_at_or_before(1, 44100, MilliBpm(0), PPQ), None);
     }
 
     // Half up, by hand: 77 ticks at PPQ 480 are 15.4 at 96 (15); 2.5 rounds up to 3; 1 tick at

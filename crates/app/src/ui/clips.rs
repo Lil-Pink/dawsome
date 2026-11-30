@@ -27,7 +27,7 @@ pub fn look_of<'a>(looks: &'a FileLooks, channel: &Channel) -> Option<&'a FileLo
 /// `source` counts); `None` while they are found, while it loads or when it cannot be read.
 pub fn onsets_of<'a>(looks: &'a FileLooks, channel: &Channel) -> Option<&'a [u64]> {
     match look_of(looks, channel)? {
-        FileLook::Ready(_, onsets) => onsets.as_deref(),
+        FileLook::Ready(_, marks) => marks.as_ref().map(|marks| marks.onsets.as_slice()),
         FileLook::Loading | FileLook::Missing => None,
     }
 }
@@ -39,9 +39,25 @@ pub enum FileLook {
     Loading,
     /// It cannot be read.
     Missing,
-    /// Its peaks, and its onsets (of the same frames) once found: the sample editor's peaks come
-    /// at once and their onsets after, from a worker.
-    Ready(Peaks, Option<Vec<u64>>),
+    /// Its peaks, and its marks (of the same frames) once found: the sample editor's peaks come
+    /// at once and their marks after, from a worker.
+    Ready(Peaks, Option<Marks>),
+}
+
+/// What a worker finds in a sound for the playlist, from one pass of the onset rule: its onsets
+/// (the transient marks) and the tempo analysis of the same hits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Marks {
+    pub onsets: Vec<u64>,
+    pub tempo: dawsome_media::tempo::Analysis,
+}
+
+impl Marks {
+    /// The marks of the interleaved `samples` of `sides` sides at the project's `rate`.
+    pub fn of(samples: &[f32], sides: u8, rate: u32) -> Self {
+        let (onsets, tempo) = dawsome_media::tempo::of_samples(samples, sides, rate);
+        Self { onsets, tempo }
+    }
 }
 
 /// What an automation sets, as its clips are titled: "kick · Volume", "Insert 2 · Pan",
@@ -246,7 +262,11 @@ mod tests {
         let sound = looks.entry(channel.sample.clone()).or_default();
         sound.insert(SoundEdits::default(), FileLook::Loading);
         assert_eq!(onsets_of(&looks, &channel), None);
-        let ready = FileLook::Ready(Peaks::default(), Some(vec![1000, 9000]));
+        let marks = Marks {
+            onsets: vec![1000, 9000],
+            tempo: dawsome_media::tempo::Analysis::default(),
+        };
+        let ready = FileLook::Ready(Peaks::default(), Some(marks));
         looks
             .entry(channel.sample.clone())
             .or_default()

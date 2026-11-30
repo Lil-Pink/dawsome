@@ -1,20 +1,31 @@
-//! Slip, split and warp markers in the window. Split (the Edit menu, Ctrl+E) cuts every selected
-//! clip the song marker falls inside at the marker, or, with nothing selected, the clip under the
-//! pointer at the pointer's tick (snapped, Alt free); all its cuts are one undo step and the right
-//! parts become the selection. Slip (Ctrl+Shift dragged on an audio clip's body) moves the audio
+//! Slip, split, chop and warp markers in the window. Split (the Edit menu, Ctrl+E) cuts every
+//! selected clip the song marker falls inside at the marker, or, with nothing selected, the clip
+//! under the pointer at the pointer's tick (snapped, Alt free); all its cuts are one undo step and
+//! the right parts become the selection. Chop at the snap (the Edit menu, Ctrl+Shift+E) cuts every
+//! selected audio clip at each line of the playlist's snap inside it (a step when the snap is
+//! None), one undo step, the pieces the selection. Split at markers (the Edit menu, an audio
+//! clip's menu) cuts every selected audio clip at the slice markers of its sound, one undo step,
+//! the pieces added to the selection as Chop's are. Slip (Ctrl+Shift dragged on an audio clip's body) moves the audio
 //! inside the clip, its start and length kept. Warp mode (the properties strip's Warp,
 //! Ctrl+Shift+W) shows a selected audio clip's markers to add, move and remove; Quantize audio
 //! (the Edit menu, Ctrl+Shift+Q) moves the selected audio clips' hits onto the snap's lines with
-//! markers, one undo step. The edits themselves are worked out in
-//! [`clip_gesture`](crate::ui::clip_gesture) and [`warp_gesture`](crate::ui::warp_gesture).
+//! markers, one undo step. The edits themselves are worked out in the engine's
+//! [`split`](dawsome_engine::edit::split), [`clip_gesture`](crate::ui::clip_gesture) and
+//! [`warp_gesture`](crate::ui::warp_gesture).
 
+use std::collections::BTreeSet;
+
+use dawsome_engine::edit::split::{
+    self, ChopBy, Chopped, Cut, MarkerSplit, NothingCut, SplitRefused, MAX_CHOP_PIECES,
+};
 use dawsome_engine::edit::Edit;
-use dawsome_engine::project::{ClipId, MAX_AUDIO_CLIPS};
+use dawsome_engine::project::{ChannelId, ClipId, MAX_AUDIO_CLIPS};
 use dawsome_engine::time::Ticks;
 
 use super::App;
-use crate::ui::clip_gesture::{self, CrossfadeRefused, SplitRefused};
+use crate::ui::clip_gesture::{self, ClipSnap};
 use crate::ui::clips::{self, FileLook};
+use crate::ui::playlist::{self, AudioMenuRow};
 use crate::ui::warp_gesture::{self, ClipMap, WarpRefused};
 
 /// What the toolbar says when a split finds no clip to cut.
@@ -22,6 +33,21 @@ pub const NOTHING_TO_SPLIT: &str = "Nothing to split: no selected clip crosses t
 /// What it says when nothing is selected and the pointer is over no clip it can cut there.
 pub const NOTHING_UNDER_POINTER: &str =
     "Nothing to split: select clips, or point at a clip where it should be cut";
+/// What Chop at the snap says with no audio clip selected.
+pub const NOTHING_TO_CHOP: &str = "Chop at the snap needs audio clips selected";
+/// What it says when no snap line falls inside the selected audio clips.
+pub const NO_LINE_INSIDE: &str =
+    "Nothing to chop: no snap line falls inside the selected audio clips";
+/// What Split at markers says with no audio clip selected.
+pub const NOTHING_TO_SPLIT_AT_MARKERS: &str = "Split at markers needs audio clips selected";
+/// What it says while a selected clip's sound is still loading (its length maps the markers).
+pub const SOUNDS_PENDING: &str = "The clips' sounds are still loading: try again in a moment";
+/// What it says when the selected clips' sounds hold no slice marker.
+pub const NO_SLICE_MARKERS: &str =
+    "Nothing to split: the selected clips' sounds have no slice markers (add them in the sample editor)";
+/// What it says when no slice marker falls inside the selected clips.
+pub const NO_MARKER_INSIDE: &str =
+    "Nothing to split: no slice marker falls inside the part the selected clips play";
 /// What it says when warp mode finds no one audio clip to show.
 pub const NOTHING_TO_WARP: &str = "Warp needs one audio clip selected";
 /// What Quantize audio says with no audio clip selected.
@@ -46,20 +72,175 @@ impl App {
             return;
         };
         let pointed = self.arranger.selection.is_empty();
-        match clip_gesture::split(project, &ids, tick) {
+        self.split_at(ids, tick, pointed);
+    }
+
+    /// Clips `ids` cut at `tick`, the right parts the selection: one undo step named Split; a
+    /// notice says why when nothing is cut (the clip under the pointer, when `pointed`).
+    pub(super) fn split_at(&mut self, ids: BTreeSet<ClipId>, tick: Ticks, pointed: bool) {
+        let project = self.session.project();
+        match split::at(project, &ids, tick) {
             Ok(Some((edit, rights))) => {
-                self.commit(edit);
+                self.commit_as(edit, "Split");
                 // Kept only when the split went through: refresh drops IDs that do not exist.
                 self.arranger.selection = rights;
                 self.arranger.refresh(self.session.project());
             }
             Ok(None) if pointed => self.notice = Some(NOTHING_UNDER_POINTER.to_owned()),
             Ok(None) => self.notice = Some(NOTHING_TO_SPLIT.to_owned()),
-            Err(SplitRefused::TooManyAudioClips) => {
+            Err(refused) => self.notice = Some(cut_refusal("Split", refused)),
+        }
+    }
+
+    /// Chop at the snap: every selected audio clip cut at each line of the playlist's snap
+    /// inside it but those inside a fade; every clip selected stays selected, with the new
+    /// pieces. One undo step, named Chop; a notice counts the lines left inside fades, and says
+    /// why when nothing is cut.
+    pub(super) fn chop_clips(&mut self) {
+        if !self.panels.playlist {
+            return;
+        }
+        let project = self.session.project();
+        let selection = &self.arranger.selection;
+        let audio = selection.iter().any(|id| {
+            let clip = project.playlist.clips.get(id);
+            clip.is_some_and(|clip| clip.audio_channel().is_some())
+        });
+        if !audio {
+            self.notice = Some(NOTHING_TO_CHOP.to_owned());
+            return;
+        }
+        let frames = |channel| self.sound_frames(channel);
+        match split::chop(project, selection, chop_by(self.arranger.snap), frames) {
+            Ok(Chopped {
+                cut: Some(cut),
+                inside_fades,
+                too_close,
+            }) => {
+                let pieces = cut.pieces().len();
+                self.commit_cut(cut, "Chop");
+                if let Some(left) = left_uncut("line", inside_fades, too_close, 0) {
+                    self.notice = Some(format!("Chopped into {pieces} pieces; {left}"));
+                }
+            }
+            Ok(Chopped {
+                cut: None,
+                inside_fades: 0,
+                too_close: 0,
+            }) => self.notice = Some(NO_LINE_INSIDE.to_owned()),
+            Ok(Chopped {
+                cut: None,
+                inside_fades,
+                too_close: 0,
+            }) => {
+                let lines = if inside_fades == 1 {
+                    "the snap line inside the selected audio clips falls inside a fade".to_owned()
+                } else {
+                    format!(
+                        "the {inside_fades} snap lines inside the selected audio clips all fall inside fades"
+                    )
+                };
                 self.notice = Some(format!(
-                    "Split refused: a song holds {MAX_AUDIO_CLIPS} audio clips at most"
+                    "Nothing to chop: {lines}, which a chop leaves uncut"
                 ));
             }
+            Ok(Chopped {
+                cut: None,
+                inside_fades,
+                too_close,
+            }) => {
+                let left = left_uncut("line", inside_fades, too_close, 0).unwrap_or_default();
+                self.notice = Some(format!("Nothing to chop: {left}"));
+            }
+            Err(refused) => self.notice = Some(cut_refusal("Chop", refused)),
+        }
+    }
+
+    /// Split at markers: every selected audio clip cut at the slice markers of its sound that
+    /// fall inside the part it plays, but those inside a fade or too close to a cut or an edge;
+    /// every clip selected stays selected, with the new pieces. One undo step, named "Split at
+    /// markers"; a notice counts the markers left uncut, and says why when nothing is cut.
+    pub(super) fn split_at_markers(&mut self) {
+        if !self.panels.playlist {
+            return;
+        }
+        let project = self.session.project();
+        let selection = &self.arranger.selection;
+        let channels: Vec<ChannelId> = selection
+            .iter()
+            .filter_map(|id| project.playlist.clips.get(id)?.audio_channel())
+            .collect();
+        if channels.is_empty() {
+            self.notice = Some(NOTHING_TO_SPLIT_AT_MARKERS.to_owned());
+            return;
+        }
+        if channels
+            .iter()
+            .any(|&channel| self.sound_frames(channel).is_none())
+        {
+            self.notice = Some(SOUNDS_PENDING.to_owned());
+            return;
+        }
+        let frames = |channel| self.sound_frames(channel);
+        match split::at_markers(project, selection, frames) {
+            Ok(MarkerSplit {
+                cut: Some(cut),
+                inside_fades,
+                too_close,
+                on_a_cut,
+                ..
+            }) => {
+                let pieces = cut.pieces().len();
+                self.commit_cut(cut, "Split at markers");
+                self.notice = left_uncut("slice marker", inside_fades, too_close, on_a_cut)
+                    .map(|left| format!("Split into {pieces} pieces; {left}"));
+            }
+            Ok(split) => {
+                self.notice = Some(match split.nothing() {
+                    Some(NothingCut::NoMarkers) => NO_SLICE_MARKERS.to_owned(),
+                    Some(NothingCut::NoneInside) => NO_MARKER_INSIDE.to_owned(),
+                    Some(NothingCut::AllLeftUncut) | None => format!(
+                        "Nothing to split: {}",
+                        left_uncut(
+                            "slice marker",
+                            split.inside_fades,
+                            split.too_close,
+                            split.on_a_cut
+                        )
+                        .unwrap_or_default()
+                    ),
+                });
+            }
+            Err(refused) => self.notice = Some(cut_refusal("Split at markers", refused)),
+        }
+    }
+
+    /// The rows of the audio clip menu open on the playlist; none while no such menu is open.
+    pub(super) fn audio_menu(&self) -> Vec<AudioMenuRow> {
+        let Some((clip, _)) = self.arranger.clip_menu else {
+            return Vec::new();
+        };
+        let project = self.session.project();
+        playlist::audio_clip_rows(project, clip, &self.arranger.selection, &self.keys)
+    }
+
+    /// `cut` committed as one undo step named `name`, every clip selected before still selected
+    /// with the new pieces (as Chop keeps them).
+    fn commit_cut(&mut self, cut: Cut, name: &'static str) {
+        let selected = self.arranger.selection.union(&cut.added).copied().collect();
+        self.commit_as(cut.edit, name);
+        // Kept only when the cut went through: refresh drops IDs that do not exist.
+        self.arranger.selection = selected;
+        self.arranger.refresh(self.session.project());
+    }
+
+    /// The frames of the sound `channel` plays (its file through its edits) once it is loaded,
+    /// as the playlist draws it.
+    pub(super) fn sound_frames(&self, channel: ChannelId) -> Option<u64> {
+        let shown = self.session.project().channels.get(&channel)?;
+        match clips::look_of(&self.looks.files, shown)? {
+            FileLook::Ready(peaks, _) => Some(peaks.frames),
+            FileLook::Loading | FileLook::Missing => None,
         }
     }
 
@@ -74,23 +255,7 @@ impl App {
         match clip_gesture::crossfade(project, &self.arranger.selection) {
             Ok(Some(edit)) => self.commit(edit),
             Ok(None) => {}
-            Err(refused) => {
-                self.notice = Some(
-                    match refused {
-                        CrossfadeRefused::NotTwoAudioClips => {
-                            "Crossfade needs two audio clips selected"
-                        }
-                        CrossfadeRefused::OtherTracks => {
-                            "Crossfade needs the two clips on one track"
-                        }
-                        CrossfadeRefused::NoOverlap => "Crossfade needs the two clips to overlap",
-                        CrossfadeRefused::Contained => {
-                            "Crossfade needs the later clip to end after the earlier one"
-                        }
-                    }
-                    .to_owned(),
-                );
-            }
+            Err(refused) => self.notice = Some(refused.words().to_owned()),
         }
     }
 
@@ -187,10 +352,11 @@ impl App {
                 .and_then(|clip| clip.audio_channel())
                 .and_then(|channel| project.channels.get(&channel))
                 .and_then(|channel| clips::look_of(&self.looks.files, channel));
-            let Some(FileLook::Ready(peaks, Some(onsets))) = look else {
+            let Some(FileLook::Ready(peaks, Some(marks))) = look else {
                 pending = true;
                 continue;
             };
+            let onsets = &marks.onsets;
             let Some(map) = ClipMap::of(project, id, Some(peaks.frames)) else {
                 continue;
             };
@@ -233,6 +399,62 @@ impl App {
         if let Some(edit) = clip_gesture::slipped(project, id, ticks, frames) {
             self.commit(edit);
         }
+    }
+}
+
+/// The lines Chop at the snap cuts at for the playlist's `snap`: its bars, beats or steps, and
+/// steps when it is None (single ticks would make a piece of every tick).
+fn chop_by(snap: ClipSnap) -> ChopBy {
+    match snap {
+        ClipSnap::Bar => ChopBy::Bar,
+        ClipSnap::Beat => ChopBy::Beat,
+        ClipSnap::Step | ClipSnap::None => ChopBy::Step,
+    }
+}
+
+/// The toolbar's words for what a cut left uncut: `inside_fades` of its `what` (a "line", a
+/// "slice marker") inside a fade, `too_close` too close together or to a clip's edge, and
+/// `on_a_cut` on a line cut already (a clip's start, or one tick with another), each said
+/// apart; `None` when it left none.
+fn left_uncut(
+    what: &str,
+    inside_fades: usize,
+    too_close: usize,
+    on_a_cut: usize,
+) -> Option<String> {
+    let many = |count: usize| match count {
+        1 => format!("1 {what}"),
+        _ => format!("{count} {what}s"),
+    };
+    let was = |count: usize| if count == 1 { "was" } else { "were" };
+    let fades = (inside_fades > 0).then(|| {
+        format!(
+            "{} inside a fade {} left uncut",
+            many(inside_fades),
+            was(inside_fades)
+        )
+    });
+    let close = (too_close > 0).then(|| {
+        format!(
+            "{} too close together or to a clip's edge (under 2 ms) {} left uncut",
+            many(too_close),
+            was(too_close)
+        )
+    });
+    let on_cut = (on_a_cut > 0).then(|| format!("{} fell on a line already cut", many(on_a_cut)));
+    let parts: Vec<String> = [fades, close, on_cut].into_iter().flatten().collect();
+    (!parts.is_empty()).then(|| parts.join("; "))
+}
+
+/// The toolbar's words for a split or a chop (`command`) refused.
+fn cut_refusal(command: &str, refused: SplitRefused) -> String {
+    match refused {
+        SplitRefused::TooManyAudioClips => {
+            format!("{command} refused: a song holds {MAX_AUDIO_CLIPS} audio clips at most")
+        }
+        SplitRefused::TooManyPieces { pieces, .. } => format!(
+            "{command} refused: a clip would make {pieces} pieces; one chop makes {MAX_CHOP_PIECES} at most"
+        ),
     }
 }
 
@@ -316,6 +538,110 @@ mod tests {
 
     fn ids(list: &[u32]) -> BTreeSet<ClipId> {
         list.iter().copied().map(ClipId).collect()
+    }
+
+    fn p41() -> serde_json::Value {
+        serde_json::from_str(&text("p41_expected.json")).expect("p41_expected.json parses")
+    }
+
+    fn chop_keys(window: &mut Window, app: &mut App) {
+        window.chord(app, 'E', Code::KeyE, Modifiers::CTRL | Modifiers::SHIFT);
+    }
+
+    // gen_p41's mixed selection (audio clip 1 cut twice, audio clip 2 no line crosses, pattern
+    // clip 3) chopped by beat: the generator's document, every clip that was selected still
+    // selected with the new pieces, and the step named Chop in the Edit menu, on undo and redo.
+    #[test]
+    fn p41_a_chop_keeps_the_selection_adds_the_pieces_and_is_named_chop() {
+        let want = &p41()["chops"]["mixed"];
+        let (mut app, _player, mut window) = opened("p41_mixed.json", ClipSnap::Beat);
+        app.arranger.selection = ids(&[1, 2, 3]);
+        chop_keys(&mut window, &mut app);
+        assert_eq!(saved(&app) + "\n", text("p41_mixed_after.json"));
+        let selected: Vec<u32> = want["selected"]
+            .as_array()
+            .expect("selected")
+            .iter()
+            .map(|id| u32::try_from(id.as_u64().expect("an id")).expect("fits"))
+            .collect();
+        assert_eq!(app.arranger.selection, ids(&selected));
+        assert_eq!(app.session.history().undo_name(), Some("Chop"));
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.session.history().redo_name(), Some("Chop"));
+        assert_eq!(saved(&app) + "\n", text("p41_mixed.json"));
+    }
+
+    // p37_cut_two's clips 2 to 5 split at 150 by Ctrl+E: the step is named Split, on undo and
+    // redo.
+    #[test]
+    fn p37_a_split_step_is_named_split() {
+        let (mut app, _player, mut window) = opened("p37_cut_two.json", ClipSnap::Bar);
+        app.arranger.selection = ids(&[2, 3, 4, 5]);
+        app.move_song_marker(Ticks(150));
+        ctrl_e(&mut window, &mut app);
+        assert_eq!(app.session.history().undo_name(), Some("Split"));
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.session.history().redo_name(), Some("Split"));
+    }
+
+    // Lines inside a fade are left uncut and the toolbar counts them: p41_fade_cross_bar's
+    // middle line cut, its two others inside the fades; with every line inside a fade
+    // (p41_fade_cross) nothing is cut, no step is kept, and the toolbar says why.
+    #[test]
+    fn p41_a_chop_says_how_many_lines_inside_a_fade_it_left() {
+        let chops = &p41()["chops"];
+        let (mut app, _player, mut window) = opened("p41_fade_cross_bar.json", ClipSnap::Beat);
+        app.arranger.selection = ids(&[1]);
+        chop_keys(&mut window, &mut app);
+        assert_eq!(saved(&app) + "\n", text("p41_fade_cross_bar_after.json"));
+        assert_eq!(chops["fade_cross_bar"]["inside_fades"], 2);
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("Chopped into 2 pieces; 2 lines inside a fade were left uncut")
+        );
+        let (mut app, _player, mut window) = opened("p41_fade_cross.json", ClipSnap::Beat);
+        app.arranger.selection = ids(&[1]);
+        chop_keys(&mut window, &mut app);
+        assert_eq!(chops["fade_cross"]["inside_fades"], 2);
+        assert_eq!(saved(&app) + "\n", text("p41_fade_cross.json"));
+        assert_eq!(app.session.history().undo_len(), 0, "no step");
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("Nothing to chop: the 2 snap lines inside the selected audio clips all fall inside fades, which a chop leaves uncut")
+        );
+    }
+
+    // gen_p41's chops through Ctrl+Shift+E with clip 1 clicked: on the Beat snap p41_beat's
+    // three pieces, with Snap None p41_step's nine (by step), each the generator's document with
+    // every piece selected, one undo back to the file's bytes; on the Bar snap no line falls
+    // inside the clip, so the toolbar says so and the document and its history stay.
+    #[test]
+    fn p41_ctrl_shift_e_chops_the_selected_clips_at_the_snap() {
+        let chop = |window: &mut Window, app: &mut App| {
+            window.chord(app, 'E', Code::KeyE, Modifiers::CTRL | Modifiers::SHIFT);
+        };
+        for (fixture, snap, pieces) in [
+            ("p41_beat", ClipSnap::Beat, 3),
+            ("p41_step", ClipSnap::None, 9),
+        ] {
+            let (mut app, _player, mut window) = opened(&format!("{fixture}.json"), snap);
+            let at = on_clip(&app, ClipId(1), 250);
+            let _ = window.click(&mut app, at);
+            assert_eq!(app.arranger.selection, ids(&[1]));
+            chop(&mut window, &mut app);
+            assert_eq!(saved(&app) + "\n", text(&format!("{fixture}_after.json")));
+            let all: Vec<u32> = (1..=pieces).collect();
+            assert_eq!(app.arranger.selection, ids(&all), "{fixture}");
+            let _ = app.update(Message::Undo);
+            assert_eq!(saved(&app) + "\n", text(&format!("{fixture}.json")));
+        }
+        let (mut app, _player, mut window) = opened("p41_beat.json", ClipSnap::Bar);
+        let at = on_clip(&app, ClipId(1), 250);
+        let _ = window.click(&mut app, at);
+        chop(&mut window, &mut app);
+        assert_eq!(app.notice.as_deref(), Some(super::NO_LINE_INSIDE));
+        assert_eq!(saved(&app) + "\n", text("p41_beat.json"));
+        assert_eq!(app.session.history().undo_len(), 0, "no step");
     }
 
     // Ctrl+Shift held, clip 1's body dragged a beat right (16 px) on the Beat snap: one trim
@@ -567,6 +893,180 @@ mod tests {
     // then Ctrl+Shift+Q: the generator's document (the clip stretched to its 96000 frames and
     // the six markers), "6 of 7"; one undo gives back the file's bytes. With nothing selected it
     // says so.
+    /// Opens the menu of the clip under `at` with a Ctrl+right press.
+    fn ctrl_right(window: &mut Window, app: &mut App, at: Point) {
+        window.hold(app, Modifiers::CTRL);
+        for event in [mouse::Event::ButtonPressed, mouse::Event::ButtonReleased] {
+            window.mouse(
+                app,
+                event(mouse::Button::Right),
+                mouse::Cursor::Available(at),
+            );
+        }
+        window.hold(app, Modifiers::empty());
+    }
+
+    /// Presses row `row` (from 0) of the one menu open on the window's top layer.
+    fn choose(window: &mut Window, app: &mut App, row: usize) {
+        let menus = window.overlays(app);
+        assert_eq!(menus.len(), 1, "one menu open");
+        let menu = menus[0];
+        let y =
+            menu.y + crate::ui::menu::PADDING + crate::ui::menu::ROW_HEIGHT * (row as f32 + 0.5);
+        for message in window.click_overlay(app, Point::new(menu.center_x(), y)) {
+            let _ = app.update(message);
+        }
+    }
+
+    // gen_p41's "mixed" Split at markers (audio clips 1 and 2 of one marked sound and a pattern
+    // clip) through the Edit menu's message: the generator's document, every clip that was
+    // selected still selected with the pieces, one step named "Split at markers", undone and
+    // redone byte for byte.
+    #[test]
+    fn p41_split_at_markers_cuts_the_selected_clips_in_one_named_step() {
+        let want = &p41()["at_markers"]["mixed"];
+        let (mut app, _player, _window) = opened("p41_at_markers_mixed.json", ClipSnap::Beat);
+        app.arranger.selection = ids(&[1, 2, 3]);
+        let before = saved(&app);
+        let _ = app.update(Message::SplitAtMarkers);
+        assert_eq!(saved(&app) + "\n", text("p41_at_markers_mixed_after.json"));
+        assert_eq!(app.arranger.selection, ids(&[1, 2, 3, 4, 5, 6, 7]));
+        assert_eq!(want["selected"], serde_json::json!([1, 2, 3, 4, 5, 6, 7]));
+        assert_eq!(app.notice, None, "nothing left uncut");
+        assert_eq!(app.session.history().undo_name(), Some("Split at markers"));
+        let after = saved(&app);
+        let _ = app.update(Message::Undo);
+        assert_eq!(saved(&app), before);
+        let _ = app.update(Message::Redo);
+        assert_eq!(saved(&app), after);
+    }
+
+    // No step, and the notice says why: the sounds hold no slice markers; none falls inside the
+    // clips; every one inside fell inside a fade; no audio clip selected. Markers left uncut by
+    // a cut that went through are counted apart ("faded": 2 inside fades).
+    #[test]
+    fn p41_split_at_markers_says_why_it_cut_nothing() {
+        let notice = |fixture: &str, selected: &[u32]| {
+            let (mut app, _player, _window) = opened(fixture, ClipSnap::Beat);
+            app.arranger.selection = ids(selected);
+            let before = saved(&app);
+            let _ = app.update(Message::SplitAtMarkers);
+            (
+                saved(&app) == before,
+                app.notice.clone().unwrap_or_default(),
+            )
+        };
+        assert_eq!(
+            notice("p41_at_markers_no_markers.json", &[1]),
+            (true, super::NO_SLICE_MARKERS.to_owned())
+        );
+        assert_eq!(
+            notice("p41_at_markers_none_inside.json", &[1]),
+            (true, super::NO_MARKER_INSIDE.to_owned())
+        );
+        assert_eq!(
+            notice("p41_at_markers_all_uncut.json", &[1]),
+            (
+                true,
+                "Nothing to split: 2 slice markers inside a fade were left uncut".to_owned()
+            )
+        );
+        assert_eq!(
+            notice("p41_at_markers_mixed.json", &[3]),
+            (true, super::NOTHING_TO_SPLIT_AT_MARKERS.to_owned())
+        );
+        let (changed, words) = notice("p41_at_markers_faded.json", &[1]);
+        assert!(!changed);
+        assert_eq!(
+            words,
+            "Split into 3 pieces; 2 slice markers inside a fade were left uncut"
+        );
+        // gen_p41's "close": cut at 237, 240 and 382; 5060 (a tick after 237) too close, 1050
+        // (its tick the clip's start) on a line cut already.
+        let (_, words) = notice("p41_at_markers_close.json", &[1]);
+        assert_eq!(
+            words,
+            "Split into 4 pieces; 1 slice marker too close together or to a clip's edge (under 2 ms) was left uncut; 1 slice marker fell on a line already cut"
+        );
+        // gen_p41's "slow" (60 BPM, a tick 10.4 ms): 10210 and 20490 lie 4.2 and 10.1 ms after
+        // the markers before them, on those markers' ticks: no word of 2 ms.
+        let (_, words) = notice("p41_at_markers_slow.json", &[1]);
+        assert_eq!(
+            words,
+            "Split into 3 pieces; 2 slice markers fell on a line already cut"
+        );
+    }
+
+    // Ctrl+right on an audio clip opens its menu where the press was, the clip selected: Split,
+    // Chop at the snap, Split at markers, Crossfade, Quantize audio and Edit sample…, each with
+    // its keys; Crossfade dim with one clip selected, its reason in the hint bar; Split at markers
+    // dim on a sound with no slice markers. Split at markers from the menu is the Edit menu's
+    // step; Split cuts the clip where the menu opened (tick 288 on the Beat snap), as Ctrl+E
+    // under the pointer does; Edit sample… opens the editor on the clip's sound.
+    #[test]
+    fn p41_an_audio_clips_menu_offers_its_rows_and_greys_what_cannot_act() {
+        use crate::ui::hint::{ClipRow, Hover, MenuRow};
+        use crate::ui::playlist::{audio_clip_rows, NO_MARKERS_TO_SPLIT};
+        let (mut app, _player, mut window) = opened("p41_at_markers_plain.json", ClipSnap::Beat);
+        let at = on_clip(&app, ClipId(1), 290);
+        ctrl_right(&mut window, &mut app, at);
+        assert_eq!(app.arranger.clip_menu.map(|(id, _)| id), Some(ClipId(1)));
+        assert_eq!(
+            app.arranger.selection,
+            ids(&[1]),
+            "the clip pressed is selected"
+        );
+        let rows = audio_clip_rows(app.session.project(), ClipId(1), &ids(&[1]), &app.keys);
+        let shown: Vec<(ClipRow, &str, &str, bool)> = rows
+            .iter()
+            .map(|row| (row.row, row.label, row.keys.as_str(), row.why_not.is_none()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (ClipRow::Split, "Split", "Ctrl+E", true),
+                (ClipRow::Chop, "Chop at the snap", "Ctrl+Shift+E", true),
+                (ClipRow::SplitAtMarkers, "Split at markers", "", true),
+                (ClipRow::Crossfade, "Crossfade", "Ctrl+Shift+X", false),
+                (
+                    ClipRow::QuantizeAudio,
+                    "Quantize audio",
+                    "Ctrl+Shift+Q",
+                    true
+                ),
+                (ClipRow::EditSample, "Edit sample\u{2026}", "", true),
+            ]
+        );
+        app.hints_flag = Some(true);
+        let hover = Hover::Menu(MenuRow::Clip(ClipRow::Crossfade));
+        let words = crate::ui::hint::words(&hover, &app.hint_context());
+        assert!(
+            words.contains("Crossfade needs two audio clips selected"),
+            "{words}"
+        );
+        choose(&mut window, &mut app, 2);
+        assert_eq!(app.arranger.clip_menu, None, "the row closes it");
+        assert_eq!(saved(&app) + "\n", text("p41_at_markers_plain_after.json"));
+        assert_eq!(app.session.history().undo_name(), Some("Split at markers"));
+        let _ = app.update(Message::Undo);
+        let at = on_clip(&app, ClipId(1), 290);
+        ctrl_right(&mut window, &mut app, at);
+        choose(&mut window, &mut app, 0);
+        assert_eq!(app.session.history().undo_name(), Some("Split"));
+        let project = app.session.project();
+        assert_eq!(project.playlist.clips[&ClipId(1)].end(), Ticks(288));
+        let _ = app.update(Message::Undo);
+        ctrl_right(&mut window, &mut app, at);
+        choose(&mut window, &mut app, 5);
+        assert_eq!(
+            app.sample_editor_on(),
+            Some(dawsome_engine::project::ChannelId(1))
+        );
+        let (bare, _player, _window) = opened("p41_at_markers_no_markers.json", ClipSnap::Beat);
+        let rows = audio_clip_rows(bare.session.project(), ClipId(1), &ids(&[1]), &bare.keys);
+        assert_eq!(rows[2].why_not, Some(NO_MARKERS_TO_SPLIT));
+    }
+
     #[test]
     fn p39_quantize_audio_moves_the_hits_onto_the_sixteenths() {
         let want: serde_json::Value =

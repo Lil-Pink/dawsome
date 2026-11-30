@@ -872,16 +872,16 @@ fn an_older_build_refuses_a_synth_project_by_its_version() {
     let text = fs::read_to_string(fixtures().join("p33_sine.json")).expect("reads");
     let unknown = text.replacen(r#""kind":"synth""#, r#""kind":"theremin""#, 1);
     assert_ne!(unknown, text);
-    let newer = unknown.replacen(r#""format_version":9"#, r#""format_version":14"#, 1);
+    let newer = unknown.replacen(r#""format_version":9"#, r#""format_version":15"#, 1);
     let error = Project::load_json(&newer).expect_err("refused");
     assert!(
-        matches!(error, LoadError::UnsupportedVersion(14)),
+        matches!(error, LoadError::UnsupportedVersion(15)),
         "{error}"
     );
     assert_eq!(
         error.to_string(),
-        "format_version 14 is not supported (this build reads versions 1, 2, 4, 5, 6, 7, 8, 9, \
-         10, 11, 12 and 13)"
+        "format_version 15 is not supported (this build reads versions 1, 2, 4, 5, 6, 7, 8, 9, \
+         10, 11, 12, 13 and 14)"
     );
     let error = Project::load_json(&unknown).expect_err("refused");
     assert!(matches!(error, LoadError::Json(_)), "{error}");

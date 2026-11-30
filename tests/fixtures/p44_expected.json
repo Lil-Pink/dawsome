@@ -1,0 +1,388 @@
+{
+ "cases": [
+  {
+   "name": "1_clicks120",
+   "sound": "p44_sound/clicks120.wav",
+   "song_mbpm": 120000,
+   "truth_mbpm": 120000,
+   "tolerance_mbpm": 0,
+   "levels": [
+    "sure"
+   ],
+   "read_as": [
+    1,
+    1
+   ],
+   "reading": {
+    "level": "sure",
+    "source": "length",
+    "mbpm": 120000,
+    "ticks": 768
+   }
+  },
+  {
+   "name": "2_kit174_5_song170",
+   "sound": "p44_sound/kit174_5.wav",
+   "song_mbpm": 170000,
+   "truth_mbpm": 174500,
+   "tolerance_mbpm": 0,
+   "levels": [
+    "sure",
+    "unsure"
+   ],
+   "read_as": [
+    1,
+    1
+   ],
+   "reading": {
+    "level": "sure",
+    "source": "beats",
+    "mbpm": 174500,
+    "ticks": null
+   }
+  },
+  {
+   "name": "2_kit174_5_song120",
+   "sound": "p44_sound/kit174_5.wav",
+   "song_mbpm": 120000,
+   "truth_mbpm": 87250,
+   "tolerance_mbpm": 0,
+   "levels": [
+    "sure",
+    "unsure"
+   ],
+   "read_as": [
+    1,
+    1
+   ],
+   "reading": {
+    "level": "sure",
+    "source": "beats",
+    "mbpm": 87250,
+    "ticks": null
+   }
+  },
+  {
+   "name": "3_offbeat84",
+   "sound": "p44_sound/offbeat84.wav",
+   "song_mbpm": 120000,
+   "truth_mbpm": 168000,
+   "tolerance_mbpm": 0,
+   "levels": [
+    "sure",
+    "unsure"
+   ],
+   "read_as": [
+    1,
+    1
+   ],
+   "reading": {
+    "level": "sure",
+    "source": "length",
+    "mbpm": 168000,
+    "ticks": 3072
+   }
+  },
+  {
+   "name": "3_offbeat86",
+   "sound": "p44_sound/offbeat86.wav",
+   "song_mbpm": 120000,
+   "truth_mbpm": 86000,
+   "tolerance_mbpm": 0,
+   "levels": [
+    "sure",
+    "unsure"
+   ],
+   "read_as": [
+    1,
+    1
+   ],
+   "reading": {
+    "level": "sure",
+    "source": "length",
+    "mbpm": 86000,
+    "ticks": 768
+   }
+  },
+  {
+   "name": "4_swing90",
+   "sound": "p44_sound/swing90.wav",
+   "song_mbpm": 120000,
+   "truth_mbpm": 90000,
+   "tolerance_mbpm": 0,
+   "levels": [
+    "sure",
+    "unsure"
+   ],
+   "read_as": [
+    1,
+    1
+   ],
+   "reading": {
+    "level": "sure",
+    "source": "length",
+    "mbpm": 90000,
+    "ticks": 768
+   }
+  },
+  {
+   "name": "5_loop128",
+   "sound": "p44_sound/loop128.wav",
+   "song_mbpm": 120000,
+   "truth_mbpm": 128000,
+   "tolerance_mbpm": 0,
+   "levels": [
+    "sure"
+   ],
+   "read_as": [
+    1,
+    1
+   ],
+   "reading": {
+    "level": "sure",
+    "source": "length",
+    "mbpm": 128000,
+    "ticks": 768
+   }
+  },
+  {
+   "name": "5_loop128_long",
+   "sound": "p44_sound/loop128_long.wav",
+   "song_mbpm": 120000,
+   "truth_mbpm": 128000,
+   "tolerance_mbpm": 200,
+   "levels": [
+    "sure",
+    "unsure"
+   ],
+   "read_as": [
+    1,
+    1
+   ],
+   "reading": {
+    "level": "unsure",
+    "source": "beats",
+    "mbpm": 128000,
+    "ticks": null
+   }
+  },
+  {
+   "name": "6_three_four",
+   "sound": "p44_sound/three_four.wav",
+   "song_mbpm": 120000,
+   "truth_mbpm": 120000,
+   "tolerance_mbpm": 0,
+   "levels": [
+    "sure",
+    "unsure"
+   ],
+   "read_as": [
+    1,
+    1
+   ],
+   "reading": {
+    "level": "sure",
+    "source": "length",
+    "mbpm": 120000,
+    "ticks": 864
+   }
+  },
+  {
+   "name": "7_silence",
+   "sound": "p44_sound/silence.wav",
+   "song_mbpm": 120000,
+   "truth_mbpm": null,
+   "tolerance_mbpm": null,
+   "levels": [
+    "none"
+   ],
+   "read_as": [
+    1,
+    1
+   ],
+   "reading": {
+    "level": "none",
+    "source": "none",
+    "mbpm": null,
+    "ticks": null
+   }
+  },
+  {
+   "name": "7_dc",
+   "sound": "p44_sound/dc.wav",
+   "song_mbpm": 120000,
+   "truth_mbpm": null,
+   "tolerance_mbpm": null,
+   "levels": [
+    "none"
+   ],
+   "read_as": [
+    1,
+    1
+   ],
+   "reading": {
+    "level": "none",
+    "source": "none",
+    "mbpm": null,
+    "ticks": null
+   }
+  },
+  {
+   "name": "8_pad",
+   "sound": "p44_sound/pad.wav",
+   "song_mbpm": 120000,
+   "truth_mbpm": 120000,
+   "tolerance_mbpm": 0,
+   "levels": [
+    "guess"
+   ],
+   "read_as": [
+    1,
+    1
+   ],
+   "reading": {
+    "level": "guess",
+    "source": "guess",
+    "mbpm": 120000,
+    "ticks": 768
+   }
+  },
+  {
+   "name": "9_messy100",
+   "sound": "p44_sound/messy100.wav",
+   "song_mbpm": 120000,
+   "truth_mbpm": 100000,
+   "tolerance_mbpm": 300,
+   "levels": [
+    "sure",
+    "unsure"
+   ],
+   "read_as": [
+    1,
+    1
+   ],
+   "reading": {
+    "level": "sure",
+    "source": "length",
+    "mbpm": 100000,
+    "ticks": 1920
+   }
+  },
+  {
+   "name": "10_drift",
+   "sound": "p44_sound/drift.wav",
+   "song_mbpm": 120000,
+   "truth_mbpm": null,
+   "tolerance_mbpm": null,
+   "levels": [
+    "changes",
+    "unsure"
+   ],
+   "read_as": [
+    1,
+    1
+   ],
+   "reading": {
+    "level": "changes",
+    "source": "none",
+    "mbpm": null,
+    "ticks": null
+   }
+  },
+  {
+   "name": "11_thirds200",
+   "sound": "p44_sound/thirds200.wav",
+   "song_mbpm": 120000,
+   "truth_mbpm": 200000,
+   "tolerance_mbpm": 300,
+   "levels": [
+    "unsure"
+   ],
+   "read_as": [
+    1,
+    3
+   ],
+   "reading": {
+    "level": "unsure",
+    "source": "length",
+    "mbpm": 66667,
+    "ticks": 1248
+   }
+  },
+  {
+   "name": "12_loop2_jitter5",
+   "sound": "p44_sound/loop2_jitter5.wav",
+   "song_mbpm": 120000,
+   "truth_mbpm": 136000,
+   "tolerance_mbpm": 2,
+   "levels": [
+    "sure"
+   ],
+   "read_as": [
+    1,
+    1
+   ],
+   "reading": {
+    "level": "sure",
+    "source": "length",
+    "mbpm": 136001,
+    "ticks": 768
+   }
+  },
+  {
+   "name": "13_loop2_long",
+   "sound": "p44_sound/loop2_long.wav",
+   "song_mbpm": 120000,
+   "truth_mbpm": 126000,
+   "tolerance_mbpm": 0,
+   "levels": [
+    "sure",
+    "unsure"
+   ],
+   "read_as": [
+    1,
+    1
+   ],
+   "reading": {
+    "level": "unsure",
+    "source": "beats",
+    "mbpm": 126000,
+    "ticks": null
+   }
+  },
+  {
+   "name": "14_double120",
+   "sound": "p44_sound/double120.wav",
+   "song_mbpm": 120000,
+   "truth_mbpm": 120000,
+   "tolerance_mbpm": 0,
+   "levels": [
+    "sure"
+   ],
+   "read_as": [
+    1,
+    1
+   ],
+   "reading": {
+    "level": "sure",
+    "source": "length",
+    "mbpm": 120000,
+    "ticks": 1536
+   }
+  }
+ ],
+ "actions": {
+  "loop": [
+   "sure",
+   "length",
+   128000,
+   768
+  ],
+  "long": [
+   "unsure",
+   "beats",
+   128000,
+   null
+  ]
+ }
+}

@@ -58,6 +58,22 @@ const FINE_GAIN_DB_PER_PIXEL: f32 = 0.01;
 const TRACKS_PER_NOTCH: i64 = 1;
 
 /// What the playlist's canvases report. Points are in the reporting canvas's coordinates (see
+/// The properties strip's tempo controls: the sound's tempo halved, doubled or typed (for this
+/// session, in place of the one read), and the two actions that use it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TempoAction {
+    Halve,
+    Double,
+    /// The tempo field's text as typed.
+    Typed(String),
+    /// Enter in the tempo field.
+    Submit,
+    /// Fit to song: the clip stretched so the sound's beats fill the song's.
+    Fit,
+    /// Use as song tempo: the song takes the tempo the clip plays at.
+    UseAsSongTempo,
+}
+
 /// [`playlist_layout`]), so a test that sends them drives the real mapping.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PlaylistMessage {
@@ -121,6 +137,8 @@ pub enum PlaylistMessage {
     CloseProperties,
     /// The strip's Warp switch: warp mode on its clip, or off.
     ToggleWarp,
+    /// One of the strip's tempo controls.
+    Tempo(TempoAction),
     /// The timeline's scroll bar asks for another view.
     Bar(BarMessage),
 }
@@ -130,6 +148,8 @@ pub enum PlaylistMessage {
 pub enum Command {
     /// Apply this as one undo step.
     Edit(Edit),
+    /// A tempo control of the strip open on `clip`; the app holds the sound's tempo.
+    Tempo { clip: ClipId, action: TempoAction },
     /// Move the song position here.
     Seek(Ticks),
     /// A track name went into editing: give its text box the keyboard.
@@ -158,6 +178,11 @@ pub enum Command {
     EditSample(ClipId),
     /// A clip menu row: unlink the clip or link it back (the app refuses it under a take).
     Link(ClipLink),
+    /// An audio clip menu's Split: the clip cut at `tick`, where the menu opened, snapped.
+    SplitAt { clip: ClipId, tick: Ticks },
+    /// An audio clip menu's row that acts on the selection as the Edit menu's does: Chop at
+    /// the snap, Split at markers, Crossfade, Quantize audio.
+    OnSelection(ClipRow),
     /// A double press on the body of a clip in warp mode at song frame `song`: a marker there,
     /// or on the transient within `reach` frames. The app knows the sound and its transients.
     AddWarpMarker { clip: ClipId, song: u64, reach: u64 },
@@ -991,8 +1016,17 @@ impl Arranger {
                 }
             }
             PlaylistMessage::ClipMenu(row) => {
-                let (id, _) = self.clip_menu.take()?;
+                let (id, at) = self.clip_menu.take()?;
                 Some(match row {
+                    ClipRow::Split => Command::SplitAt {
+                        clip: id,
+                        tick: self.snapping().nearest(self.grid.tick_at(at.x)),
+                    },
+                    ClipRow::Chop
+                    | ClipRow::SplitAtMarkers
+                    | ClipRow::Crossfade
+                    | ClipRow::QuantizeAudio => Command::OnSelection(row),
+                    ClipRow::EditSample => Command::EditSample(id),
                     ClipRow::Unlink => Command::Link(ClipLink::Unlink(id)),
                     ClipRow::LinkBack => Command::Link(ClipLink::LinkBack(id)),
                     ClipRow::UseSignature => {
@@ -1041,6 +1075,9 @@ impl Arranger {
             PlaylistMessage::CloseProperties => {
                 self.properties = None;
                 None
+            }
+            PlaylistMessage::Tempo(action) => {
+                self.properties.map(|clip| Command::Tempo { clip, action })
             }
             PlaylistMessage::ToggleWarp => {
                 // The strip shows only for an audio clip, so there is always one to warp.
@@ -1226,10 +1263,16 @@ impl Arranger {
                     muted: !clip.muted,
                 }));
             }
-            // Ctrl+right on a pattern clip opens its menu (unlink, link back). Why not a plain
-            // right press: that deletes the clip, and stays one press.
-            let pattern_clip = project.playlist.clips.get(&id)?.pattern().is_some();
-            if button == mouse::Button::Right && modifiers.command() && pattern_clip {
+            // Ctrl+right on a clip opens its menu (a pattern clip's: unlink, link back; an audio
+            // clip's: split, chop, edit sample…). Why not a plain right press: that deletes the
+            // clip, and stays one press. An audio clip not selected becomes the selection, which
+            // its rows act on as the Edit menu's do.
+            let clip = project.playlist.clips.get(&id)?;
+            let menu = clip.pattern().is_some() || clip.audio_channel().is_some();
+            if button == mouse::Button::Right && modifiers.command() && menu {
+                if clip.audio_channel().is_some() && !self.selection.contains(&id) {
+                    self.selection = BTreeSet::from([id]);
+                }
                 self.clip_menu = Some((id, at));
                 return None;
             }

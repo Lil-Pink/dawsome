@@ -584,6 +584,8 @@ impl MediaSounds {
         let before = SoundEdits {
             ops: edits.ops[..ops.saturating_sub(1)].to_vec(),
             source: edits.source,
+            markers: Vec::new(),
+            found_hits: None,
         };
         let base = if before.is_empty() {
             self.memory.get(&key.0).cloned().map(Edited::Memory)
@@ -1934,6 +1936,8 @@ mod tests {
         let reverse = SoundEdits {
             ops: vec![SoundOp::Reverse { from: 0, to: 64 }],
             source: None,
+            markers: Vec::new(),
+            found_hits: None,
         };
         let got = sounds
             .edited_sample(file, &reverse)
@@ -1952,6 +1956,8 @@ mod tests {
                 SoundOp::FadeIn { from: 0, to: 32 },
             ],
             source: None,
+            markers: Vec::new(),
+            found_hits: None,
         };
         let meanwhile = sounds
             .edited_sample(file, &other)
@@ -1987,6 +1993,8 @@ mod tests {
         let edits = SoundEdits {
             ops: vec![SoundOp::FadeOut { from: 0, to: 64 }],
             source: None,
+            markers: Vec::new(),
+            found_hits: None,
         };
         let hint = ClipHint {
             first_frame: 0,

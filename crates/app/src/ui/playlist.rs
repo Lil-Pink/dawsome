@@ -19,15 +19,19 @@ use dawsome_engine::project::{
 use dawsome_engine::time::{self, MeterMap, MeterUnit, SignatureChange, Ticks, TimeSignature};
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::canvas::{self, Cache, Event, Frame, Geometry, LineJoin, Path, Stroke, Text};
-use iced::widget::{button, column, container, pin, row, space, stack, text, text_input, Id};
+use iced::widget::scrollable::{self as scrolling, Direction};
+use iced::widget::{
+    button, column, container, pin, row, scrollable, space, stack, text, text_input, Id,
+};
 use iced::{
     mouse, window, Center, Color, Element, Fill, Point, Rectangle, Renderer, Size, Theme, Vector,
 };
 
 use crate::app::{ClipLink, MediaMessage, Message, SelectionLink};
+use crate::keys::{Action, Keys};
 use crate::ui::add_words::{self, Look};
-use crate::ui::arranger::{Arranger, PlaylistMessage, Preview, CURVE_MENU};
-use crate::ui::clip_gesture::ClipSnap;
+use crate::ui::arranger::{Arranger, PlaylistMessage, Preview, TempoAction, CURVE_MENU};
+use crate::ui::clip_gesture::{self, ClipSnap, CrossfadeRefused};
 use crate::ui::clips::{self, FileLook, FileLooks};
 use crate::ui::fonts::size;
 use crate::ui::grid_rules::{self, device_line, NUMBER_BAND_HEIGHT, STRONG_COMPANION_ALPHA};
@@ -63,6 +67,8 @@ pub const CURVE_MENU_WIDTH: f32 = 120.0;
 const CLIP_MENU_WIDTH: f32 = 220.0;
 /// The room a clip menu row's words have: the menu less the row's side padding.
 const CLIP_ROW_ROOM: f32 = CLIP_MENU_WIDTH - 20.0;
+/// An audio clip's menu, as wide as the Edit menu: its rows name their keys too.
+const AUDIO_MENU_WIDTH: f32 = 260.0;
 /// The gap between a clip's name and its "×N".
 const BADGE_GAP: f32 = 4.0;
 /// The link control's chain, drawn in a square this wide.
@@ -117,6 +123,8 @@ pub struct Playlist<'a> {
     pub stretching: &'a BTreeSet<ClipId>,
     /// The clip whose properties strip the header shows.
     pub properties: Option<ClipProperties>,
+    /// The tempo of that clip's sound, once its marks are found.
+    pub tempo: Option<ClipTempo>,
     /// A file is being dragged from the browser: the lanes report where it would land.
     pub browser_drag: bool,
     /// The track whose arm light is lit.
@@ -131,6 +139,82 @@ pub struct Playlist<'a> {
     /// Whether the playlist is in the stack, where its header ends with the pop-out button
     /// ([`crate::ui::pop_out`]); in its own window it is not.
     pub docked: bool,
+    /// The rows of the audio clip's menu while one is open ([`audio_clip_rows`]).
+    pub audio_menu: Vec<AudioMenuRow>,
+}
+
+/// What the strip shows of the tempo of its audio clip's sound: the reading of the part the
+/// clip plays (at the song's tempo, for the half/double rule), a tempo set here in place of it
+/// for this session, and the tempo the clip plays at while stretched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClipTempo {
+    pub reading: dawsome_media::tempo::Reading,
+    /// The tempo ÷2, ×2 or the field gave the sound, this session only (not saved).
+    pub mine: Option<time::MilliBpm>,
+    /// The tempo the clip plays at, while it is stretched or resampled.
+    pub plays_at: Option<time::MilliBpm>,
+    /// The song's bar at the clip's start, in ticks, and a beat's ticks.
+    pub bar_ticks: i64,
+    pub ppq: i64,
+    /// The tempo field's text while it is typed in.
+    pub typed: Option<String>,
+}
+
+impl ClipTempo {
+    /// The sound's tempo the actions take: the one set here, else the one read.
+    pub fn tempo(&self) -> Option<time::MilliBpm> {
+        self.mine.or(self.reading.mbpm.map(time::MilliBpm))
+    }
+}
+
+/// The strip's tempo readout: "128.0 BPM · 2 bars" for a sure reading from the clip's length,
+/// a question for an unsure one, a worded guess for a sound with no clear beat, why there is
+/// none, and after a stretch the tempo the clip plays at.
+pub fn tempo_words(tempo: &ClipTempo) -> String {
+    use dawsome_media::tempo::Level;
+    let bpm = |mbpm: u32| {
+        format!(
+            "{} BPM",
+            crate::ui::toolbar::format_tempo(time::MilliBpm(mbpm))
+        )
+    };
+    let reading = tempo.reading;
+    let length = |ticks: i64| {
+        if tempo.bar_ticks > 0 && ticks % tempo.bar_ticks == 0 {
+            let bars = ticks / tempo.bar_ticks;
+            format!(" \u{b7} {bars} bar{}", if bars == 1 { "" } else { "s" })
+        } else {
+            format!(" \u{b7} {} beats", ticks / tempo.ppq.max(1))
+        }
+    };
+    let mut words = match (tempo.mine, reading.level, reading.mbpm) {
+        (Some(mine), ..) => format!("{}, as set here", bpm(mine.0)),
+        (None, Level::Sure, Some(mbpm)) => {
+            format!(
+                "{}{}",
+                bpm(mbpm),
+                reading.ticks.map(length).unwrap_or_default()
+            )
+        }
+        (None, Level::Unsure, Some(mbpm)) => {
+            format!("About {}? Check it with the metronome.", bpm(mbpm))
+        }
+        (None, Level::Guess, Some(mbpm)) => {
+            let bars = reading.ticks.unwrap_or(0) / tempo.bar_ticks.max(1);
+            format!(
+                "No clear beat. If this is a {bars}-bar loop: {}.",
+                bpm(mbpm)
+            )
+        }
+        (None, Level::Changes, _) => {
+            "The tempo changes along this sound; no one tempo fits.".to_owned()
+        }
+        _ => "No steady beat found. Type its tempo if you know it.".to_owned(),
+    };
+    if let Some(plays) = tempo.plays_at {
+        words.push_str(&format!(" \u{b7} plays at {}", bpm(plays.0)));
+    }
+    words
 }
 
 /// What the header's properties strip shows of an audio clip: how its file is fitted to it
@@ -275,17 +359,33 @@ impl<'a> Playlist<'a> {
             .as_ref()
             .map_or_else(|| space().into(), |link| link_control(self.project, link));
         content = content.push(container(link).width(LINK_CELL_WIDTH));
-        if let Some(properties) = self.properties {
-            content = content.push(properties_strip(properties));
-        }
-        if self.docked {
-            content = content
-                .push(space().width(Fill))
-                .push(pop_out::button(Panel::Playlist));
-        }
-        let content = row![text("Playlist").size(size::PANEL_TITLE), content]
-            .spacing(TITLE_GAP)
-            .align_y(Center);
+        let content = if let Some(properties) = self.properties {
+            // An open clip strip makes the header longer than a narrow window: past the title
+            // it scrolls sideways (the wheel, or its thin bar) rather than cut a control off.
+            // The strip first, so a narrow window shows the clip's settings and the tools follow.
+            let strip = properties_strip(properties, self.tempo.clone());
+            let scrolled = scrollable(row![strip, content].spacing(12).align_y(Center))
+                .direction(Direction::Horizontal(
+                    scrolling::Scrollbar::new().width(3).scroller_width(3),
+                ))
+                .width(Fill);
+            let mut header = row![text("Playlist").size(size::PANEL_TITLE), scrolled]
+                .spacing(TITLE_GAP)
+                .align_y(Center);
+            if self.docked {
+                header = header.push(pop_out::button(Panel::Playlist));
+            }
+            header
+        } else {
+            if self.docked {
+                content = content
+                    .push(space().width(Fill))
+                    .push(pop_out::button(Panel::Playlist));
+            }
+            row![text("Playlist").size(size::PANEL_TITLE), content]
+                .spacing(TITLE_GAP)
+                .align_y(Center)
+        };
         container(content)
             .padding([0, 12])
             .width(Fill)
@@ -346,6 +446,9 @@ impl<'a> Playlist<'a> {
     /// dimmed, so the menu says what it would do.
     fn clip_menu(&self) -> Option<Element<'a, Message>> {
         let (clip, at) = self.arranger.clip_menu?;
+        if !self.audio_menu.is_empty() {
+            return Some(self.audio_menu(at));
+        }
         let rows = clip_rows(self.project, clip)
             .into_iter()
             .map(|(row, label, acts)| {
@@ -362,6 +465,29 @@ impl<'a> Playlist<'a> {
                 .y(at.y)
                 .into(),
         )
+    }
+
+    /// An audio clip's menu where the Ctrl+right press was, on the window's top layer, as the
+    /// pattern clip's: each row with its keys, dim where it cannot act now (the hint bar says
+    /// why).
+    fn audio_menu(&self, at: Point) -> Element<'a, Message> {
+        let rows = self.audio_menu.iter().map(|shown| {
+            let pressed = shown
+                .why_not
+                .is_none()
+                .then_some(Message::Playlist(PlaylistMessage::ClipMenu(shown.row)));
+            let room = AUDIO_MENU_WIDTH - 36.0 - text_width(&shown.keys, size::LABEL);
+            let label = fit_width(shown.label, room, size::BODY)
+                .map(|fitted| fitted.into_owned())
+                .unwrap_or_default();
+            let row = menu::keyed_row(label, shown.keys.clone(), pressed);
+            hover_area(row, Hover::Menu(MenuRow::Clip(shown.row)))
+        });
+        let menu = menu::panel(column(rows), AUDIO_MENU_WIDTH);
+        pin(menu::floating(menu, self.menu_foot))
+            .x(at.x)
+            .y(at.y)
+            .into()
     }
 
     fn rename_box(&self) -> Option<Element<'a, Message>> {
@@ -414,6 +540,92 @@ pub fn clip_rows(project: &Project, clip: ClipId) -> Vec<(ClipRow, String, bool)
         ));
     }
     rows
+}
+
+/// A row of an audio clip's menu: which, its words, its keys ("" for none) and why it cannot act
+/// now (none: it acts).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioMenuRow {
+    pub row: ClipRow,
+    pub label: &'static str,
+    pub keys: String,
+    pub why_not: Option<&'static str>,
+}
+
+/// Why Split at markers is dim in an audio clip's menu.
+pub const NO_MARKERS_TO_SPLIT: &str =
+    "the selected clips' sounds have no slice markers: Edit sample..., then M adds one";
+/// Why Edit sample… is.
+pub const NO_SOUND_TO_EDIT: &str = "the clip's channel plays no sound file";
+
+/// The rows of audio clip `clip`'s menu, `selection` the playlist's (the clip among it), `keys`
+/// naming their shortcuts: Split (where the menu opened), Chop at the snap, Split at markers,
+/// Crossfade, Quantize audio (on the selection, as the Edit menu's) and Edit sample…. Split at
+/// markers is dim while no selected audio clip's sound holds a slice marker, Crossfade while
+/// the selection is no pair it can fade (its notice's words), Edit sample… while the clip's
+/// channel plays no file. No rows for a clip that is not audio.
+pub fn audio_clip_rows(
+    project: &Project,
+    clip: ClipId,
+    selection: &BTreeSet<ClipId>,
+    keys: &Keys,
+) -> Vec<AudioMenuRow> {
+    let Some(channel) = project
+        .playlist
+        .clips
+        .get(&clip)
+        .and_then(Clip::audio_channel)
+    else {
+        return Vec::new();
+    };
+    let marked = selection.iter().any(|id| {
+        project
+            .playlist
+            .clips
+            .get(id)
+            .and_then(Clip::audio_channel)
+            .and_then(|channel| project.channels.get(&channel))
+            .is_some_and(|channel| !channel.edits.markers.is_empty())
+    });
+    let crossfade = clip_gesture::crossfade(project, selection).err();
+    let plays_a_file = project
+        .channels
+        .get(&channel)
+        .is_some_and(|channel| channel.plays_a_file() && !channel.sample.as_os_str().is_empty());
+    let row = |row, label, action: Option<Action>, why_not| AudioMenuRow {
+        row,
+        label,
+        keys: action.map(|action| keys.first(action)).unwrap_or_default(),
+        why_not,
+    };
+    vec![
+        row(ClipRow::Split, "Split", Some(Action::Split), None),
+        row(ClipRow::Chop, "Chop at the snap", Some(Action::Chop), None),
+        row(
+            ClipRow::SplitAtMarkers,
+            "Split at markers",
+            None,
+            (!marked).then_some(NO_MARKERS_TO_SPLIT),
+        ),
+        row(
+            ClipRow::Crossfade,
+            "Crossfade",
+            Some(Action::Crossfade),
+            crossfade.map(CrossfadeRefused::words),
+        ),
+        row(
+            ClipRow::QuantizeAudio,
+            "Quantize audio",
+            Some(Action::QuantizeAudio),
+            None,
+        ),
+        row(
+            ClipRow::EditSample,
+            "Edit sample\u{2026}",
+            None,
+            (!plays_a_file).then_some(NO_SOUND_TO_EDIT),
+        ),
+    ]
 }
 
 /// The signature `clip`'s pattern counts in, when it is not the song's meter at the clip's
@@ -502,6 +714,9 @@ pub fn link_badge(count: usize) -> Option<String> {
     (count > 1).then(|| format!("\u{d7}{count}"))
 }
 
+/// The strip's tempo field: room for "522.125".
+const TEMPO_FIELD_WIDTH: f32 = 56.0;
+
 /// The pitch readout's words for a time-stretched clip `semitones` up or down.
 fn pitch_words(semitones: i8) -> String {
     match semitones {
@@ -520,7 +735,10 @@ fn pitch_width() -> f32 {
 
 /// An audio clip's properties in the header: Stretch "None / Resample / Stretch", the pitch
 /// stepper (for a time-stretch), the length in percent of the file's, and a close button.
-fn properties_strip<'a>(properties: ClipProperties) -> Element<'a, Message> {
+fn properties_strip<'a>(
+    properties: ClipProperties,
+    tempo: Option<ClipTempo>,
+) -> Element<'a, Message> {
     let send = |message| Message::Playlist(message);
     let small = |control: ClipControl, label: String, lit: bool, message: Message| {
         let face = button(text(label).size(size::LABEL))
@@ -537,6 +755,9 @@ fn properties_strip<'a>(properties: ClipProperties) -> Element<'a, Message> {
         .align_y(Center);
     let mut close = None;
     let mut warp = None;
+    let mut beat = row![].spacing(4).align_y(Center);
+    let sound_tempo = tempo.as_ref().and_then(ClipTempo::tempo);
+    let tempo_message = |action| Message::Playlist(PlaylistMessage::Tempo(action));
     // Every control comes from the list the hint table's test walks.
     for control in ClipControl::ALL {
         let mode = |mode: Option<StretchMode>, label: &str| {
@@ -583,6 +804,62 @@ fn properties_strip<'a>(properties: ClipProperties) -> Element<'a, Message> {
                     send(PlaylistMessage::ClipPitch(1)),
                 ));
             }
+            ClipControl::Tempo => {
+                if let Some(tempo) = &tempo {
+                    let words = text(tempo_words(tempo)).size(size::LABEL);
+                    beat = beat.push(hover_area(words, Hover::ClipControl(control)));
+                }
+            }
+            ClipControl::TempoHalf | ClipControl::TempoDouble if tempo.is_some() => {
+                let (label, action) = if control == ClipControl::TempoHalf {
+                    ("\u{f7}2", TempoAction::Halve)
+                } else {
+                    ("\u{d7}2", TempoAction::Double)
+                };
+                let face = button(text(label).size(size::LABEL))
+                    .padding([2, 6])
+                    .style(style::tool_button(false))
+                    .on_press_maybe(sound_tempo.map(|_| tempo_message(action)));
+                beat = beat.push(hover_area(face, Hover::ClipControl(control)));
+            }
+            ClipControl::TempoTyped => {
+                if let Some(tempo) = &tempo {
+                    let field = text_input("BPM", tempo.typed.as_deref().unwrap_or(""))
+                        .on_input(move |typed| tempo_message(TempoAction::Typed(typed)))
+                        .on_submit(tempo_message(TempoAction::Submit))
+                        .size(size::LABEL)
+                        .padding([2, 4])
+                        .width(TEMPO_FIELD_WIDTH);
+                    beat = beat.push(hover_area(field, Hover::ClipControl(control)));
+                }
+            }
+            ClipControl::FitToSong { .. } | ClipControl::UseAsSongTempo { .. }
+                if tempo.is_some() =>
+            {
+                let dim = sound_tempo.is_none();
+                let (control, label, action) = if matches!(control, ClipControl::FitToSong { .. }) {
+                    (
+                        ClipControl::FitToSong { dim },
+                        "Fit to song",
+                        TempoAction::Fit,
+                    )
+                } else {
+                    (
+                        ClipControl::UseAsSongTempo { dim },
+                        "Use as song tempo",
+                        TempoAction::UseAsSongTempo,
+                    )
+                };
+                let face = button(text(label).size(size::LABEL))
+                    .padding([2, 8])
+                    .style(style::tool_button(false))
+                    .on_press_maybe((!dim).then(|| tempo_message(action)));
+                beat = beat.push(hover_area(face, Hover::ClipControl(control)));
+            }
+            ClipControl::TempoHalf
+            | ClipControl::TempoDouble
+            | ClipControl::FitToSong { .. }
+            | ClipControl::UseAsSongTempo { .. } => {}
             ClipControl::Close => {
                 close = Some(small(
                     control,
@@ -593,7 +870,7 @@ fn properties_strip<'a>(properties: ClipProperties) -> Element<'a, Message> {
             }
         }
     }
-    let mut strip = row![text("Stretch").size(size::LABEL), modes, warp]
+    let mut strip = row![beat, text("Stretch").size(size::LABEL), modes, warp]
         .spacing(6)
         .align_y(Center);
     if stretched {

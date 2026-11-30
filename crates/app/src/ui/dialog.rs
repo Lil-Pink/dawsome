@@ -1,9 +1,11 @@
-//! The modal dialogs: unsaved changes, recovering an autosave, the import report and the
-//! export settings. Each one sits over the dimmed window and takes every click while shown.
+//! The modal dialogs: unsaved changes, recovering an autosave, the import report, the export
+//! settings and an export's report. Each one sits over the dimmed window and takes every click
+//! while shown.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
+use dawsome_engine::dsp::loudness::Summary;
 use dawsome_media::{BitDepth, Dither};
 use iced::alignment::Horizontal;
 use iced::widget::{
@@ -21,6 +23,7 @@ use crate::play_to::RecordSource;
 use crate::ui::fonts::size;
 use crate::ui::hint::{hover_area, EditRow, FileRow, Hover, MenuRow, RecordRow};
 use crate::ui::layout::TOOLBAR_HEIGHT;
+use crate::ui::meters_layout::{invalid_samples_line, on_target, Readout, Target};
 use crate::ui::panels::Panel;
 use crate::ui::roll::QuantizeForm;
 use crate::ui::style;
@@ -134,6 +137,128 @@ pub fn report<'a>(
     ]
     .spacing(14)
     .into()
+}
+
+/// A finished WAV or MP3 export's report: the file it wrote, what was measured as it rendered
+/// (the master's frames before the file rounded or encoded them, as `dawsome render --report`
+/// measures), the Meters window's target, and the plugins that failed on the way.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExportReport {
+    /// The file's name.
+    pub file: String,
+    pub loudness: Summary,
+    pub target: Target,
+    /// The file is an MP3: its readings are of what the encoder was given.
+    pub mp3: bool,
+    /// The plugins that failed, each once.
+    pub failures: Vec<String>,
+}
+
+/// An MP3 report's small print. Why: the encoder changes the samples a little, and a reader
+/// comparing with a meter on the decoded file should know which was measured.
+pub const MEASURED_BEFORE_MP3: &str = "Measured before MP3 encoding";
+
+impl ExportReport {
+    /// Its heading: "Exported song.wav".
+    pub fn title(&self) -> String {
+        format!("Exported {}", self.file)
+    }
+
+    /// Each reading's words and its value as the Meters window shows it (one decimal, the
+    /// mixer's minus sign) with its unit, or "—" alone where there is none (silence, a song
+    /// shorter than the measure's window).
+    pub fn readings(&self) -> [(&'static str, String); 4] {
+        let summary = &self.loudness;
+        [
+            ("Integrated", Readout::Integrated, summary.integrated_lufs),
+            ("Loudness range", Readout::Range, summary.loudness_range_lu),
+            ("True peak", Readout::TruePeak, summary.true_peak_dbtp),
+            ("Sample peak", Readout::SamplePeak, summary.sample_peak_dbfs),
+        ]
+        .map(|(words, readout, value)| match value {
+            Some(_) => (words, format!("{} {}", readout.text(value), readout.unit())),
+            None => (words, readout.text(None)),
+        })
+    }
+
+    /// The target beside the integrated loudness: "target −14".
+    pub fn target_words(&self) -> String {
+        format!("target {}", self.target.label())
+    }
+
+    /// Whether the integrated loudness reads within 1 LU of the target, as shown: the Meters
+    /// window's rule, so both colour it alike.
+    pub fn on_target(&self) -> bool {
+        on_target(self.loudness.integrated_lufs, self.target)
+    }
+
+    /// The warning while samples that were not numbers were measured (as silence).
+    pub fn warning(&self) -> Option<String> {
+        invalid_samples_line(self.loudness.non_finite_samples)
+    }
+}
+
+/// An export's report: its heading, the four readings (the integrated loudness in the meters'
+/// green within 1 LU of the target, the target beside it), a warning while samples were not
+/// numbers, an MP3's small print, the plugins that failed, and OK.
+pub fn exported(report: &ExportReport) -> Element<'_, Message> {
+    let secondary = style::palette().text_secondary;
+    let readings = report
+        .readings()
+        .into_iter()
+        .enumerate()
+        .map(|(at, (words, value))| {
+            let value = text(value).size(size::BODY);
+            let value: Element<'_, Message> = match at {
+                0 => {
+                    let value = if report.on_target() {
+                        value.color(style::METER_GREEN)
+                    } else {
+                        value
+                    };
+                    row![
+                        value,
+                        text(report.target_words())
+                            .size(size::LABEL)
+                            .color(secondary)
+                    ]
+                    .spacing(12)
+                    .align_y(Center)
+                    .into()
+                }
+                _ => value.into(),
+            };
+            field(words, value)
+        });
+    let mut readings = column(readings).spacing(4);
+    if let Some(warning) = report.warning() {
+        readings = readings.push(text(warning).size(size::LABEL).color(style::WARNING));
+    }
+    if report.mp3 {
+        readings = readings.push(text(MEASURED_BEFORE_MP3).size(size::LABEL).color(secondary));
+    }
+    let mut content = column![text(report.title()).size(size::TITLE), readings].spacing(14);
+    if !report.failures.is_empty() {
+        let lines = report
+            .failures
+            .iter()
+            .map(|line| text(line.as_str()).size(size::LABEL).into());
+        content = content.push(
+            column![
+                text("Plugins that failed")
+                    .size(size::BODY)
+                    .color(style::accent()),
+                column(lines).spacing(2)
+            ]
+            .spacing(4),
+        );
+    }
+    content
+        .push(actions(vec![action(
+            "OK",
+            Some(file(FileMessage::CloseReport)),
+        )]))
+        .into()
 }
 
 /// What the export dialog shows.
@@ -602,6 +727,9 @@ pub struct EditMenu<'k> {
     pub selected: bool,
     /// Clips are selected on the playlist shown, so Split acts.
     pub split: bool,
+    /// Clips are selected on the playlist shown, so Chop at the snap and Split at markers may
+    /// act.
+    pub chop: bool,
     /// Two clips are selected on the playlist shown, so Crossfade may act.
     pub crossfade: bool,
     /// Clips are selected on the playlist shown, so Quantize audio may act.
@@ -653,6 +781,18 @@ pub fn edit_menu<'a>(menu: EditMenu) -> Element<'a, Message> {
                 Message::Split,
                 menu.split,
             ),
+            EditRow::Chop => (
+                "Chop at the snap".to_owned(),
+                key(Action::Chop),
+                Message::Chop,
+                menu.chop,
+            ),
+            EditRow::SplitAtMarkers => (
+                "Split at markers".to_owned(),
+                String::new(),
+                Message::SplitAtMarkers,
+                menu.chop,
+            ),
             EditRow::Crossfade => (
                 "Crossfade".to_owned(),
                 key(Action::Crossfade),
@@ -675,6 +815,12 @@ pub fn edit_menu<'a>(menu: EditMenu) -> Element<'a, Message> {
                 "Settings\u{2026}".to_owned(),
                 key(Action::Panel(Panel::Settings)),
                 Message::TogglePanel(Panel::Settings),
+                true,
+            ),
+            EditRow::Meters => (
+                "Meters\u{2026}".to_owned(),
+                key(Action::Panel(Panel::Meters)),
+                Message::TogglePanel(Panel::Meters),
                 true,
             ),
         };
@@ -932,4 +1078,57 @@ pub fn record_menu<'a>(menu: RecordMenu) -> Element<'a, Message> {
         placed,
     ]
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn report(integrated: Option<f64>, mp3: bool, non_finite_samples: u64) -> ExportReport {
+        ExportReport {
+            file: "song.wav".to_owned(),
+            loudness: Summary {
+                integrated_lufs: integrated,
+                loudness_range_lu: None,
+                true_peak_dbtp: Some(0.46),
+                sample_peak_dbfs: Some(-0.34),
+                frames: 48_000,
+                seconds: 1.0,
+                non_finite_samples,
+            },
+            target: Target::Streaming,
+            mp3,
+            failures: Vec::new(),
+        }
+    }
+
+    // The report's words, written out by hand: one decimal with the mixer's minus sign (U+2212)
+    // and the unit, a plus on a peak over 0 dB, "—" alone where there is no reading, the target
+    // beside the integrated loudness and green within 1 LU of it as shown (−15.04 shows −15.0,
+    // exactly 1 LU off: green; −15.06 shows −15.1: not), a warning while samples were not
+    // numbers.
+    #[test]
+    fn an_exports_report_says_each_reading_as_the_meters_window_does() {
+        let shown = report(Some(-15.04), false, 0);
+        assert_eq!(shown.title(), "Exported song.wav");
+        assert_eq!(
+            shown.readings(),
+            [
+                ("Integrated", "\u{2212}15.0 LUFS".to_owned()),
+                ("Loudness range", "\u{2014}".to_owned()),
+                ("True peak", "+0.5 dBTP".to_owned()),
+                ("Sample peak", "\u{2212}0.3 dBFS".to_owned()),
+            ]
+        );
+        assert_eq!(shown.target_words(), "target \u{2212}14");
+        assert!(shown.on_target());
+        assert!(!report(Some(-15.06), false, 0).on_target());
+        assert!(!report(None, false, 0).on_target());
+        assert_eq!(report(None, false, 0).readings()[0].1, "\u{2014}");
+        assert_eq!(shown.warning(), None);
+        assert_eq!(
+            report(Some(-15.04), false, 3).warning().as_deref(),
+            Some("A plugin sent 3 invalid samples; they were measured as silence")
+        );
+    }
 }

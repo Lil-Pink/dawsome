@@ -288,12 +288,12 @@ fn a_file_with_a_signature_out_of_range_or_a_later_version_is_refused() {
             "{bad}: {error}"
         );
     }
-    let later = three_four.replace(r#""format_version":10"#, r#""format_version":14"#);
+    let later = three_four.replace(r#""format_version":10"#, r#""format_version":15"#);
     match Project::load_json(&later) {
-        Err(error @ LoadError::UnsupportedVersion(14)) => assert_eq!(
+        Err(error @ LoadError::UnsupportedVersion(15)) => assert_eq!(
             error.to_string(),
-            "format_version 14 is not supported (this build reads versions 1, 2, 4, 5, 6, 7, \
-             8, 9, 10, 11, 12 and 13)"
+            "format_version 15 is not supported (this build reads versions 1, 2, 4, 5, 6, 7, \
+             8, 9, 10, 11, 12, 13 and 14)"
         ),
         other => panic!("refused by its version: {other:?}"),
     }

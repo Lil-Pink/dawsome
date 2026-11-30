@@ -1,0 +1,5329 @@
+{
+ "format": 1,
+ "cases": [
+  {
+   "name": "3341-1",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 20.0,
+      "frames": 960000,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "integrated",
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 1",
+     "oracle": -22.993297101682874,
+     "oracle_passes": true
+    },
+    {
+     "reading": "momentary",
+     "kind": "every",
+     "span": [
+      0,
+      960000
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 1",
+     "oracle": [
+      -22.993595290930614,
+      -22.99328655325596
+     ],
+     "oracle_passes": true
+    },
+    {
+     "reading": "short_term",
+     "kind": "every",
+     "span": [
+      0,
+      960000
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 1",
+     "oracle": [
+      -22.993335540575835,
+      -22.99329437674648
+     ],
+     "oracle_passes": true
+    }
+   ],
+   "frames": 960000
+  },
+  {
+   "name": "3341-2",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 20.0,
+      "frames": 960000,
+      "dbfs": -33.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "integrated",
+     "expect": -33.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 2",
+     "oracle": -32.993297040683,
+     "oracle_passes": true
+    },
+    {
+     "reading": "momentary",
+     "kind": "every",
+     "span": [
+      0,
+      960000
+     ],
+     "expect": -33.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 2",
+     "oracle": [
+      -32.9935952299447,
+      -32.99328649225593
+     ],
+     "oracle_passes": true
+    },
+    {
+     "reading": "short_term",
+     "kind": "every",
+     "span": [
+      0,
+      960000
+     ],
+     "expect": -33.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 2",
+     "oracle": [
+      -32.99333547957773,
+      -32.993294315746496
+     ],
+     "oracle_passes": true
+    }
+   ],
+   "frames": 960000
+  },
+  {
+   "name": "3341-3",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 10.0,
+      "frames": 480000,
+      "dbfs": -36.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 60.0,
+      "frames": 2880000,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 10.0,
+      "frames": 480000,
+      "dbfs": -36.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "integrated",
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 3",
+     "oracle": -23.013868674469773,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 3840000
+  },
+  {
+   "name": "3341-4",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 10.0,
+      "frames": 480000,
+      "dbfs": -72.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 10.0,
+      "frames": 480000,
+      "dbfs": -36.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 60.0,
+      "frames": 2880000,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 10.0,
+      "frames": 480000,
+      "dbfs": -36.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 10.0,
+      "frames": 480000,
+      "dbfs": -72.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "integrated",
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 4",
+     "oracle": -23.013868674469773,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 4800000
+  },
+  {
+   "name": "3341-5",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 20.0,
+      "frames": 960000,
+      "dbfs": -26.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 20.1,
+      "frames": 964800,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 20.0,
+      "frames": 960000,
+      "dbfs": -26.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "integrated",
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 5",
+     "oracle": -22.978657436578718,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 2884800
+  },
+  {
+   "name": "3341-9",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 1.34,
+      "frames": 64320,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.66,
+      "frames": 79680,
+      "dbfs": -30.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.34,
+      "frames": 64320,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.66,
+      "frames": 79680,
+      "dbfs": -30.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.34,
+      "frames": 64320,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.66,
+      "frames": 79680,
+      "dbfs": -30.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.34,
+      "frames": 64320,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.66,
+      "frames": 79680,
+      "dbfs": -30.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.34,
+      "frames": 64320,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.66,
+      "frames": 79680,
+      "dbfs": -30.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "short_term",
+     "kind": "every",
+     "span": [
+      144000,
+      720000
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 9",
+     "oracle": [
+      -22.986278402247823,
+      -22.98626585470953
+     ],
+     "oracle_passes": true
+    }
+   ],
+   "frames": 720000
+  },
+  {
+   "name": "3341-10 i=0",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.0,
+      "frames": 0
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      0,
+      192000
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 10",
+     "oracle": -22.993335540575835,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 192000
+  },
+  {
+   "name": "3341-10 i=1",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.15,
+      "frames": 7200
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      0,
+      199200
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 10",
+     "oracle": -22.993335540575835,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 199200
+  },
+  {
+   "name": "3341-10 i=2",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.3,
+      "frames": 14400
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      0,
+      206400
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 10",
+     "oracle": -22.99333554057584,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 206400
+  },
+  {
+   "name": "3341-10 i=3",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.45,
+      "frames": 21600
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      0,
+      213600
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 10",
+     "oracle": -22.99333554057584,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 213600
+  },
+  {
+   "name": "3341-10 i=4",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.6,
+      "frames": 28800
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      0,
+      220800
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 10",
+     "oracle": -22.99333554057583,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 220800
+  },
+  {
+   "name": "3341-10 i=5",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.75,
+      "frames": 36000
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      0,
+      228000
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 10",
+     "oracle": -22.99333554057583,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 228000
+  },
+  {
+   "name": "3341-10 i=6",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.9,
+      "frames": 43200
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      0,
+      235200
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 10",
+     "oracle": -22.99333554057584,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 235200
+  },
+  {
+   "name": "3341-10 i=7",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 1.05,
+      "frames": 50400
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      0,
+      242400
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 10",
+     "oracle": -22.993335540575835,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 242400
+  },
+  {
+   "name": "3341-10 i=8",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 1.2,
+      "frames": 57600
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      0,
+      249600
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 10",
+     "oracle": -22.99333554057584,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 249600
+  },
+  {
+   "name": "3341-10 i=9",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 1.35,
+      "frames": 64800
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      0,
+      256800
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 10",
+     "oracle": -22.993335540575835,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 256800
+  },
+  {
+   "name": "3341-10 i=10",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 1.5,
+      "frames": 72000
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      0,
+      264000
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 10",
+     "oracle": -22.993335540575835,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 264000
+  },
+  {
+   "name": "3341-10 i=11",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 1.65,
+      "frames": 79200
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      0,
+      271200
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 10",
+     "oracle": -22.993335540575835,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 271200
+  },
+  {
+   "name": "3341-10 i=12",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 1.8,
+      "frames": 86400
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      0,
+      278400
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 10",
+     "oracle": -22.99333554057584,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 278400
+  },
+  {
+   "name": "3341-10 i=13",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 1.95,
+      "frames": 93600
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      0,
+      285600
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 10",
+     "oracle": -22.993335540575835,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 285600
+  },
+  {
+   "name": "3341-10 i=14",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 2.1,
+      "frames": 100800
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      0,
+      292800
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 10",
+     "oracle": -22.99333554057583,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 292800
+  },
+  {
+   "name": "3341-10 i=15",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 2.25,
+      "frames": 108000
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      0,
+      300000
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 10",
+     "oracle": -22.99333554057583,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 300000
+  },
+  {
+   "name": "3341-10 i=16",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 2.4,
+      "frames": 115200
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      0,
+      307200
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 10",
+     "oracle": -22.993335540575835,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 307200
+  },
+  {
+   "name": "3341-10 i=17",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 2.55,
+      "frames": 122400
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      0,
+      314400
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 10",
+     "oracle": -22.99333554057584,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 314400
+  },
+  {
+   "name": "3341-10 i=18",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 2.7,
+      "frames": 129600
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      0,
+      321600
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 10",
+     "oracle": -22.99333554057583,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 321600
+  },
+  {
+   "name": "3341-10 i=19",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 2.85,
+      "frames": 136800
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      0,
+      328800
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 10",
+     "oracle": -22.99333554057583,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 328800
+  },
+  {
+   "name": "3341-11",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.0,
+      "frames": 0
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -38.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000
+     },
+     {
+      "seconds": 0.15,
+      "frames": 7200
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -37.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 2.85,
+      "frames": 136800
+     },
+     {
+      "seconds": 0.3,
+      "frames": 14400
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -36.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 2.7,
+      "frames": 129600
+     },
+     {
+      "seconds": 0.45,
+      "frames": 21600
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -35.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 2.55,
+      "frames": 122400
+     },
+     {
+      "seconds": 0.6,
+      "frames": 28800
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -34.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 2.4,
+      "frames": 115200
+     },
+     {
+      "seconds": 0.75,
+      "frames": 36000
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -33.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 2.25,
+      "frames": 108000
+     },
+     {
+      "seconds": 0.9,
+      "frames": 43200
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -32.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 2.1,
+      "frames": 100800
+     },
+     {
+      "seconds": 1.05,
+      "frames": 50400
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -31.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.95,
+      "frames": 93600
+     },
+     {
+      "seconds": 1.2,
+      "frames": 57600
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -30.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.8,
+      "frames": 86400
+     },
+     {
+      "seconds": 1.35,
+      "frames": 64800
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -29.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.65,
+      "frames": 79200
+     },
+     {
+      "seconds": 1.5,
+      "frames": 72000
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -28.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.5,
+      "frames": 72000
+     },
+     {
+      "seconds": 1.65,
+      "frames": 79200
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -27.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.35,
+      "frames": 64800
+     },
+     {
+      "seconds": 1.8,
+      "frames": 86400
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -26.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.2,
+      "frames": 57600
+     },
+     {
+      "seconds": 1.95,
+      "frames": 93600
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -25.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.05,
+      "frames": 50400
+     },
+     {
+      "seconds": 2.1,
+      "frames": 100800
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -24.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.9,
+      "frames": 43200
+     },
+     {
+      "seconds": 2.25,
+      "frames": 108000
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.75,
+      "frames": 36000
+     },
+     {
+      "seconds": 2.4,
+      "frames": 115200
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -22.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.6,
+      "frames": 28800
+     },
+     {
+      "seconds": 2.55,
+      "frames": 122400
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -21.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.45,
+      "frames": 21600
+     },
+     {
+      "seconds": 2.7,
+      "frames": 129600
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.3,
+      "frames": 14400
+     },
+     {
+      "seconds": 2.85,
+      "frames": 136800
+     },
+     {
+      "seconds": 3.0,
+      "frames": 144000,
+      "dbfs": -19.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.15,
+      "frames": 7200
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      0,
+      288000
+     ],
+     "expect": -38.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 11, value 1",
+     "oracle": -37.99333545531262,
+     "oracle_passes": true
+    },
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      288000,
+      576000
+     ],
+     "expect": -37.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 11, value 2",
+     "oracle": -36.993335586792774,
+     "oracle_passes": true
+    },
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      576000,
+      864000
+     ],
+     "expect": -36.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 11, value 3",
+     "oracle": -35.99333551806382,
+     "oracle_passes": true
+    },
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      864000,
+      1152000
+     ],
+     "expect": -35.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 11, value 4",
+     "oracle": -34.99333550389759,
+     "oracle_passes": true
+    },
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      1152000,
+      1440000
+     ],
+     "expect": -34.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 11, value 5",
+     "oracle": -33.99333568909955,
+     "oracle_passes": true
+    },
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      1440000,
+      1728000
+     ],
+     "expect": -33.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 11, value 6",
+     "oracle": -32.99333547957774,
+     "oracle_passes": true
+    },
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      1728000,
+      2016000
+     ],
+     "expect": -32.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 11, value 7",
+     "oracle": -31.993335622698805,
+     "oracle_passes": true
+    },
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      2016000,
+      2304000
+     ],
+     "expect": -31.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 11, value 8",
+     "oracle": -30.993335608568646,
+     "oracle_passes": true
+    },
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      2304000,
+      2592000
+     ],
+     "expect": -30.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 11, value 9",
+     "oracle": -29.993335619415753,
+     "oracle_passes": true
+    },
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      2592000,
+      2880000
+     ],
+     "expect": -29.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 11, value 10",
+     "oracle": -28.993335606101645,
+     "oracle_passes": true
+    },
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      2880000,
+      3168000
+     ],
+     "expect": -28.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 11, value 11",
+     "oracle": -27.9933355427617,
+     "oracle_passes": true
+    },
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      3168000,
+      3456000
+     ],
+     "expect": -27.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 11, value 12",
+     "oracle": -26.993335692438897,
+     "oracle_passes": true
+    },
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      3456000,
+      3744000
+     ],
+     "expect": -26.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 11, value 13",
+     "oracle": -25.993335492453063,
+     "oracle_passes": true
+    },
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      3744000,
+      4032000
+     ],
+     "expect": -25.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 11, value 14",
+     "oracle": -24.993335580265963,
+     "oracle_passes": true
+    },
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      4032000,
+      4320000
+     ],
+     "expect": -24.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 11, value 15",
+     "oracle": -23.993335669689856,
+     "oracle_passes": true
+    },
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      4320000,
+      4608000
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 11, value 16",
+     "oracle": -22.993335540575835,
+     "oracle_passes": true
+    },
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      4608000,
+      4896000
+     ],
+     "expect": -22.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 11, value 17",
+     "oracle": -21.993335738366742,
+     "oracle_passes": true
+    },
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      4896000,
+      5184000
+     ],
+     "expect": -21.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 11, value 18",
+     "oracle": -20.993335378227613,
+     "oracle_passes": true
+    },
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      5184000,
+      5472000
+     ],
+     "expect": -20.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 11, value 19",
+     "oracle": -19.993335546815565,
+     "oracle_passes": true
+    },
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      5472000,
+      5760000
+     ],
+     "expect": -19.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 11, value 20",
+     "oracle": -18.993335552078975,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 5760000
+  },
+  {
+   "name": "3341-12",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.18,
+      "frames": 8640,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.22,
+      "frames": 10560,
+      "dbfs": -30.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.18,
+      "frames": 8640,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.22,
+      "frames": 10560,
+      "dbfs": -30.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.18,
+      "frames": 8640,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.22,
+      "frames": 10560,
+      "dbfs": -30.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.18,
+      "frames": 8640,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.22,
+      "frames": 10560,
+      "dbfs": -30.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.18,
+      "frames": 8640,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.22,
+      "frames": 10560,
+      "dbfs": -30.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.18,
+      "frames": 8640,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.22,
+      "frames": 10560,
+      "dbfs": -30.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.18,
+      "frames": 8640,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.22,
+      "frames": 10560,
+      "dbfs": -30.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.18,
+      "frames": 8640,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.22,
+      "frames": 10560,
+      "dbfs": -30.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.18,
+      "frames": 8640,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.22,
+      "frames": 10560,
+      "dbfs": -30.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.18,
+      "frames": 8640,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.22,
+      "frames": 10560,
+      "dbfs": -30.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.18,
+      "frames": 8640,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.22,
+      "frames": 10560,
+      "dbfs": -30.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.18,
+      "frames": 8640,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.22,
+      "frames": 10560,
+      "dbfs": -30.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.18,
+      "frames": 8640,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.22,
+      "frames": 10560,
+      "dbfs": -30.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.18,
+      "frames": 8640,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.22,
+      "frames": 10560,
+      "dbfs": -30.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.18,
+      "frames": 8640,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.22,
+      "frames": 10560,
+      "dbfs": -30.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.18,
+      "frames": 8640,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.22,
+      "frames": 10560,
+      "dbfs": -30.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.18,
+      "frames": 8640,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.22,
+      "frames": 10560,
+      "dbfs": -30.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.18,
+      "frames": 8640,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.22,
+      "frames": 10560,
+      "dbfs": -30.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.18,
+      "frames": 8640,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.22,
+      "frames": 10560,
+      "dbfs": -30.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.18,
+      "frames": 8640,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.22,
+      "frames": 10560,
+      "dbfs": -30.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.18,
+      "frames": 8640,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.22,
+      "frames": 10560,
+      "dbfs": -30.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.18,
+      "frames": 8640,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.22,
+      "frames": 10560,
+      "dbfs": -30.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.18,
+      "frames": 8640,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.22,
+      "frames": 10560,
+      "dbfs": -30.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.18,
+      "frames": 8640,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.22,
+      "frames": 10560,
+      "dbfs": -30.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.18,
+      "frames": 8640,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.22,
+      "frames": 10560,
+      "dbfs": -30.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "momentary",
+     "kind": "every",
+     "span": [
+      48000,
+      480000
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 12",
+     "oracle": [
+      -22.960443083941524,
+      -22.96044308394151
+     ],
+     "oracle_passes": true
+    }
+   ],
+   "frames": 480000
+  },
+  {
+   "name": "3341-13 i=0",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.0,
+      "frames": 0
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      0,
+      67200
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 13",
+     "oracle": -22.993595290930614,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 67200
+  },
+  {
+   "name": "3341-13 i=1",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.02,
+      "frames": 960
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      0,
+      68160
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 13",
+     "oracle": -22.993595290930614,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 68160
+  },
+  {
+   "name": "3341-13 i=2",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.04,
+      "frames": 1920
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      0,
+      69120
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 13",
+     "oracle": -22.993595290930614,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 69120
+  },
+  {
+   "name": "3341-13 i=3",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.06,
+      "frames": 2880
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      0,
+      70080
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 13",
+     "oracle": -22.993595290930614,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 70080
+  },
+  {
+   "name": "3341-13 i=4",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.08,
+      "frames": 3840
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      0,
+      71040
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 13",
+     "oracle": -22.993595290930614,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 71040
+  },
+  {
+   "name": "3341-13 i=5",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.1,
+      "frames": 4800
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      0,
+      72000
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 13",
+     "oracle": -22.993595290930614,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 72000
+  },
+  {
+   "name": "3341-13 i=6",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.12,
+      "frames": 5760
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      0,
+      72960
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 13",
+     "oracle": -22.993595290930614,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 72960
+  },
+  {
+   "name": "3341-13 i=7",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.14,
+      "frames": 6720
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      0,
+      73920
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 13",
+     "oracle": -22.993595290930614,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 73920
+  },
+  {
+   "name": "3341-13 i=8",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.16,
+      "frames": 7680
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      0,
+      74880
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 13",
+     "oracle": -22.99359529093061,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 74880
+  },
+  {
+   "name": "3341-13 i=9",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.18,
+      "frames": 8640
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      0,
+      75840
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 13",
+     "oracle": -22.993595290930614,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 75840
+  },
+  {
+   "name": "3341-13 i=10",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.2,
+      "frames": 9600
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      0,
+      76800
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 13",
+     "oracle": -22.993595290930614,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 76800
+  },
+  {
+   "name": "3341-13 i=11",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.22,
+      "frames": 10560
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      0,
+      77760
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 13",
+     "oracle": -22.993595290930614,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 77760
+  },
+  {
+   "name": "3341-13 i=12",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.24,
+      "frames": 11520
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      0,
+      78720
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 13",
+     "oracle": -22.993595290930614,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 78720
+  },
+  {
+   "name": "3341-13 i=13",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.26,
+      "frames": 12480
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      0,
+      79680
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 13",
+     "oracle": -22.993595290930614,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 79680
+  },
+  {
+   "name": "3341-13 i=14",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.28,
+      "frames": 13440
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      0,
+      80640
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 13",
+     "oracle": -22.993595290930614,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 80640
+  },
+  {
+   "name": "3341-13 i=15",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.3,
+      "frames": 14400
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      0,
+      81600
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 13",
+     "oracle": -22.99359529093061,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 81600
+  },
+  {
+   "name": "3341-13 i=16",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.32,
+      "frames": 15360
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      0,
+      82560
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 13",
+     "oracle": -22.993595290930614,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 82560
+  },
+  {
+   "name": "3341-13 i=17",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.34,
+      "frames": 16320
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      0,
+      83520
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 13",
+     "oracle": -22.993595290930614,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 83520
+  },
+  {
+   "name": "3341-13 i=18",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.36,
+      "frames": 17280
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      0,
+      84480
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 13",
+     "oracle": -22.993595290930614,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 84480
+  },
+  {
+   "name": "3341-13 i=19",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.38,
+      "frames": 18240
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 1.0,
+      "frames": 48000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      0,
+      85440
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 13",
+     "oracle": -22.993595290930614,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 85440
+  },
+  {
+   "name": "3341-14",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.0,
+      "frames": 0
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -38.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200
+     },
+     {
+      "seconds": 0.02,
+      "frames": 960
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -37.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.38,
+      "frames": 18240
+     },
+     {
+      "seconds": 0.04,
+      "frames": 1920
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -36.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.36,
+      "frames": 17280
+     },
+     {
+      "seconds": 0.06,
+      "frames": 2880
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -35.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.34,
+      "frames": 16320
+     },
+     {
+      "seconds": 0.08,
+      "frames": 3840
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -34.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.32,
+      "frames": 15360
+     },
+     {
+      "seconds": 0.1,
+      "frames": 4800
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -33.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.3,
+      "frames": 14400
+     },
+     {
+      "seconds": 0.12,
+      "frames": 5760
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -32.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.28,
+      "frames": 13440
+     },
+     {
+      "seconds": 0.14,
+      "frames": 6720
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -31.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.26,
+      "frames": 12480
+     },
+     {
+      "seconds": 0.16,
+      "frames": 7680
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -30.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.24,
+      "frames": 11520
+     },
+     {
+      "seconds": 0.18,
+      "frames": 8640
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -29.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.22,
+      "frames": 10560
+     },
+     {
+      "seconds": 0.2,
+      "frames": 9600
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -28.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.2,
+      "frames": 9600
+     },
+     {
+      "seconds": 0.22,
+      "frames": 10560
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -27.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.18,
+      "frames": 8640
+     },
+     {
+      "seconds": 0.24,
+      "frames": 11520
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -26.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.16,
+      "frames": 7680
+     },
+     {
+      "seconds": 0.26,
+      "frames": 12480
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -25.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.14,
+      "frames": 6720
+     },
+     {
+      "seconds": 0.28,
+      "frames": 13440
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -24.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.12,
+      "frames": 5760
+     },
+     {
+      "seconds": 0.3,
+      "frames": 14400
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.1,
+      "frames": 4800
+     },
+     {
+      "seconds": 0.32,
+      "frames": 15360
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -22.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.08,
+      "frames": 3840
+     },
+     {
+      "seconds": 0.34,
+      "frames": 16320
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -21.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.06,
+      "frames": 2880
+     },
+     {
+      "seconds": 0.36,
+      "frames": 17280
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.04,
+      "frames": 1920
+     },
+     {
+      "seconds": 0.38,
+      "frames": 18240
+     },
+     {
+      "seconds": 0.4,
+      "frames": 19200,
+      "dbfs": -19.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 0.02,
+      "frames": 960
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      0,
+      38400
+     ],
+     "expect": -38.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 14, value 1",
+     "oracle": -37.99359520567254,
+     "oracle_passes": true
+    },
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      38400,
+      76800
+     ],
+     "expect": -37.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 14, value 2",
+     "oracle": -36.9935953371396,
+     "oracle_passes": true
+    },
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      76800,
+      115200
+     ],
+     "expect": -36.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 14, value 3",
+     "oracle": -35.993595268438526,
+     "oracle_passes": true
+    },
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      115200,
+      153600
+     ],
+     "expect": -35.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 14, value 4",
+     "oracle": -34.99359525425673,
+     "oracle_passes": true
+    },
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      153600,
+      192000
+     ],
+     "expect": -34.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 14, value 5",
+     "oracle": -33.99359543947131,
+     "oracle_passes": true
+    },
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      192000,
+      230400
+     ],
+     "expect": -33.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 14, value 6",
+     "oracle": -32.993595229944695,
+     "oracle_passes": true
+    },
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      230400,
+      268800
+     ],
+     "expect": -32.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 14, value 7",
+     "oracle": -31.99359537306246,
+     "oracle_passes": true
+    },
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      268800,
+      307200
+     ],
+     "expect": -31.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 14, value 8",
+     "oracle": -30.993595358933128,
+     "oracle_passes": true
+    },
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      307200,
+      345600
+     ],
+     "expect": -30.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 14, value 9",
+     "oracle": -29.99359536976232,
+     "oracle_passes": true
+    },
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      345600,
+      384000
+     ],
+     "expect": -29.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 14, value 10",
+     "oracle": -28.99359535646786,
+     "oracle_passes": true
+    },
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      384000,
+      422400
+     ],
+     "expect": -28.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 14, value 11",
+     "oracle": -27.99359529311336,
+     "oracle_passes": true
+    },
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      422400,
+      460800
+     ],
+     "expect": -27.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 14, value 12",
+     "oracle": -26.993595442802924,
+     "oracle_passes": true
+    },
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      460800,
+      499200
+     ],
+     "expect": -26.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 14, value 13",
+     "oracle": -25.99359524280014,
+     "oracle_passes": true
+    },
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      499200,
+      537600
+     ],
+     "expect": -25.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 14, value 14",
+     "oracle": -24.99359533062786,
+     "oracle_passes": true
+    },
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      537600,
+      576000
+     ],
+     "expect": -24.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 14, value 15",
+     "oracle": -23.993595420064914,
+     "oracle_passes": true
+    },
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      576000,
+      614400
+     ],
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 14, value 16",
+     "oracle": -22.993595290930614,
+     "oracle_passes": true
+    },
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      614400,
+      652800
+     ],
+     "expect": -22.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 14, value 17",
+     "oracle": -21.993595488737526,
+     "oracle_passes": true
+    },
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      652800,
+      691200
+     ],
+     "expect": -21.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 14, value 18",
+     "oracle": -20.993595128748673,
+     "oracle_passes": true
+    },
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      691200,
+      729600
+     ],
+     "expect": -20.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 14, value 19",
+     "oracle": -19.99359529717424,
+     "oracle_passes": true
+    },
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      729600,
+      768000
+     ],
+     "expect": -19.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 14, value 20",
+     "oracle": -18.993595302446362,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 768000
+  },
+  {
+   "name": "3341-15",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.5,
+      "frames": 24000,
+      "amplitude": 0.5,
+      "hz": 12000,
+      "phase_deg": 0.0,
+      "fade_frames": 480,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "true_peak",
+     "expect": -6.0,
+     "below": 0.4,
+     "above": 0.2,
+     "from": "[3341] Table 1 case 15",
+     "oracle": -6.020599913279624,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 24000
+  },
+  {
+   "name": "3341-15 at 44.1 kHz",
+   "signal": {
+    "rate": 44100,
+    "segments": [
+     {
+      "seconds": 0.5,
+      "frames": 22050,
+      "amplitude": 0.5,
+      "hz": 11025,
+      "phase_deg": 0.0,
+      "fade_frames": 441,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "true_peak",
+     "expect": -6.0,
+     "below": 0.4,
+     "above": 0.2,
+     "from": "[3341] Table 1 case 15",
+     "oracle": -6.020599913279624,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 22050
+  },
+  {
+   "name": "3341-15 at 96 kHz",
+   "signal": {
+    "rate": 96000,
+    "segments": [
+     {
+      "seconds": 0.5,
+      "frames": 48000,
+      "amplitude": 0.5,
+      "hz": 24000,
+      "phase_deg": 0.0,
+      "fade_frames": 960,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "true_peak",
+     "expect": -6.0,
+     "below": 0.4,
+     "above": 0.2,
+     "from": "[3341] Table 1 case 15",
+     "oracle": -6.020599913279624,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 48000
+  },
+  {
+   "name": "3341-16",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.5,
+      "frames": 24000,
+      "amplitude": 0.5,
+      "hz": 12000,
+      "phase_deg": 45.0,
+      "fade_frames": 480,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "true_peak",
+     "expect": -6.0,
+     "below": 0.4,
+     "above": 0.2,
+     "from": "[3341] Table 1 case 16",
+     "oracle": -5.9759085453264476,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 24000
+  },
+  {
+   "name": "3341-16 at 96 kHz",
+   "signal": {
+    "rate": 96000,
+    "segments": [
+     {
+      "seconds": 0.5,
+      "frames": 48000,
+      "amplitude": 0.5,
+      "hz": 24000,
+      "phase_deg": 45.0,
+      "fade_frames": 960,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "true_peak",
+     "expect": -6.0,
+     "below": 0.4,
+     "above": 0.2,
+     "from": "[3341] Table 1 case 16",
+     "oracle": -5.9759085453264476,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 48000
+  },
+  {
+   "name": "3341-17",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.5,
+      "frames": 24000,
+      "amplitude": 0.5,
+      "hz": 8000,
+      "phase_deg": 60.0,
+      "fade_frames": 480,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "true_peak",
+     "expect": -6.0,
+     "below": 0.4,
+     "above": 0.2,
+     "from": "[3341] Table 1 case 17",
+     "oracle": -6.313275067690753,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 24000
+  },
+  {
+   "name": "3341-17 at 96 kHz",
+   "signal": {
+    "rate": 96000,
+    "segments": [
+     {
+      "seconds": 0.5,
+      "frames": 48000,
+      "amplitude": 0.5,
+      "hz": 16000,
+      "phase_deg": 60.0,
+      "fade_frames": 960,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "true_peak",
+     "expect": -6.0,
+     "below": 0.4,
+     "above": 0.2,
+     "from": "[3341] Table 1 case 17",
+     "oracle": -6.314643279321985,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 48000
+  },
+  {
+   "name": "3341-18",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.5,
+      "frames": 24000,
+      "amplitude": 0.5,
+      "hz": 6000,
+      "phase_deg": 67.5,
+      "fade_frames": 480,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "true_peak",
+     "expect": -6.0,
+     "below": 0.4,
+     "above": 0.2,
+     "from": "[3341] Table 1 case 18",
+     "oracle": -6.026489414162875,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 24000
+  },
+  {
+   "name": "3341-18 at 96 kHz",
+   "signal": {
+    "rate": 96000,
+    "segments": [
+     {
+      "seconds": 0.5,
+      "frames": 48000,
+      "amplitude": 0.5,
+      "hz": 12000,
+      "phase_deg": 67.5,
+      "fade_frames": 960,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "true_peak",
+     "expect": -6.0,
+     "below": 0.4,
+     "above": 0.2,
+     "from": "[3341] Table 1 case 18",
+     "oracle": -6.027550487410359,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 48000
+  },
+  {
+   "name": "3341-19",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.5,
+      "frames": 24000,
+      "amplitude": 1.41,
+      "hz": 12000,
+      "phase_deg": 45.0,
+      "fade_frames": 480,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "true_peak",
+     "expect": 3.0,
+     "below": 0.4,
+     "above": 0.2,
+     "from": "[3341] Table 1 case 19",
+     "oracle": 3.0290734676379314,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 24000
+  },
+  {
+   "name": "3341-19 at 44.1 kHz",
+   "signal": {
+    "rate": 44100,
+    "segments": [
+     {
+      "seconds": 0.5,
+      "frames": 22050,
+      "amplitude": 1.41,
+      "hz": 11025,
+      "phase_deg": 45.0,
+      "fade_frames": 441,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "true_peak",
+     "expect": 3.0,
+     "below": 0.4,
+     "above": 0.2,
+     "from": "[3341] Table 1 case 19",
+     "oracle": 3.0296703350503624,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 22050
+  },
+  {
+   "name": "3341-19 at 96 kHz",
+   "signal": {
+    "rate": 96000,
+    "segments": [
+     {
+      "seconds": 0.5,
+      "frames": 48000,
+      "amplitude": 1.41,
+      "hz": 24000,
+      "phase_deg": 45.0,
+      "fade_frames": 960,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "true_peak",
+     "expect": 3.0,
+     "below": 0.4,
+     "above": 0.2,
+     "from": "[3341] Table 1 case 19",
+     "oracle": 3.0290734676379314,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 48000
+  },
+  {
+   "name": "3342-1",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 20.0,
+      "frames": 960000,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 20.0,
+      "frames": 960000,
+      "dbfs": -30.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "range",
+     "expect": 10.0,
+     "below": 1.0,
+     "above": 1.0,
+     "from": "[3342] Table 1 case 1",
+     "oracle": 10.000000072602049,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 1920000
+  },
+  {
+   "name": "3342-2",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 20.0,
+      "frames": 960000,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 20.0,
+      "frames": 960000,
+      "dbfs": -15.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "range",
+     "expect": 5.0,
+     "below": 1.0,
+     "above": 1.0,
+     "from": "[3342] Table 1 case 2",
+     "oracle": 5.00000006916431,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 1920000
+  },
+  {
+   "name": "3342-3",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 20.0,
+      "frames": 960000,
+      "dbfs": -40.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 20.0,
+      "frames": 960000,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "range",
+     "expect": 20.0,
+     "below": 1.0,
+     "above": 1.0,
+     "from": "[3342] Table 1 case 3",
+     "oracle": 19.999999989829487,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 1920000
+  },
+  {
+   "name": "3342-4",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 20.0,
+      "frames": 960000,
+      "dbfs": -50.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 20.0,
+      "frames": 960000,
+      "dbfs": -35.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 20.0,
+      "frames": 960000,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 20.0,
+      "frames": 960000,
+      "dbfs": -35.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 20.0,
+      "frames": 960000,
+      "dbfs": -50.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "range",
+     "expect": 15.0,
+     "below": 1.0,
+     "above": 1.0,
+     "from": "[3342] Table 1 case 4",
+     "oracle": 14.999999957081961,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 4800000
+  },
+  {
+   "name": "3341-1 at 44.1 kHz",
+   "signal": {
+    "rate": 44100,
+    "segments": [
+     {
+      "seconds": 20.0,
+      "frames": 882000,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "integrated",
+     "expect": -23.0,
+     "below": 0.1,
+     "above": 0.1,
+     "from": "[3341] Table 1 case 1 at 44.1 kHz",
+     "oracle": -22.990539787389938,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 882000
+  },
+  {
+   "name": "silence",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 10.0,
+      "frames": 480000
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "integrated",
+     "expect": null,
+     "below": 0.0,
+     "above": 0.0,
+     "from": "the definitions in this file's docstring: z = 0 and peak 0 read none",
+     "oracle": null,
+     "oracle_passes": true
+    },
+    {
+     "reading": "range",
+     "expect": null,
+     "below": 0.0,
+     "above": 0.0,
+     "from": "the definitions in this file's docstring: z = 0 and peak 0 read none",
+     "oracle": null,
+     "oracle_passes": true
+    },
+    {
+     "reading": "true_peak",
+     "expect": null,
+     "below": 0.0,
+     "above": 0.0,
+     "from": "the definitions in this file's docstring: z = 0 and peak 0 read none",
+     "oracle": null,
+     "oracle_passes": true
+    },
+    {
+     "reading": "sample_peak",
+     "expect": null,
+     "below": 0.0,
+     "above": 0.0,
+     "from": "the definitions in this file's docstring: z = 0 and peak 0 read none",
+     "oracle": null,
+     "oracle_passes": true
+    },
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      0,
+      480000
+     ],
+     "expect": null,
+     "below": 0.0,
+     "above": 0.0,
+     "from": "the definitions in this file's docstring: z = 0 reads none",
+     "oracle": null,
+     "oracle_passes": true
+    },
+    {
+     "reading": "short_term",
+     "kind": "max",
+     "span": [
+      0,
+      480000
+     ],
+     "expect": null,
+     "below": 0.0,
+     "above": 0.0,
+     "from": "the definitions in this file's docstring: z = 0 reads none",
+     "oracle": null,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 480000
+  },
+  {
+   "name": "full-scale square",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 10.0,
+      "frames": 480000,
+      "amplitude": 1.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "square"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "sample_peak",
+     "expect": 0.0,
+     "below": 0.0,
+     "above": 0.0,
+     "from": "the definitions in this file's docstring: |x| = 1 exactly",
+     "oracle": 0.0,
+     "oracle_passes": true
+    },
+    {
+     "reading": "true_peak",
+     "expect": 1.998216864502644,
+     "below": 0.001,
+     "above": 0.001,
+     "from": "the definitions in this file's docstring: the taps' signed sums, in fractions",
+     "oracle": 1.998216864502644,
+     "oracle_passes": true
+    },
+    {
+     "reading": "integrated",
+     "expect": 3.8358993847058462,
+     "below": 0.005,
+     "above": 0.005,
+     "from": "the definitions in this file's docstring: one period's DFT through |H|^2",
+     "oracle": 3.8358859689400813,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 480000
+  },
+  {
+   "name": "under the absolute gate",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 10.0,
+      "frames": 480000,
+      "dbfs": -75.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "integrated",
+     "expect": null,
+     "below": 0.0,
+     "above": 0.0,
+     "from": "the definitions in this file's docstring: every block below -70 LKFS",
+     "oracle": null,
+     "oracle_passes": true
+    },
+    {
+     "reading": "range",
+     "expect": null,
+     "below": 0.0,
+     "above": 0.0,
+     "from": "the definitions in this file's docstring: every window below -70 LUFS",
+     "oracle": null,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 480000
+  },
+  {
+   "name": "shorter than a gating block",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.3,
+      "frames": 14400,
+      "dbfs": -23.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "integrated",
+     "expect": null,
+     "below": 0.0,
+     "above": 0.0,
+     "from": "the definitions in this file's docstring: no whole 400 ms block",
+     "oracle": null,
+     "oracle_passes": true
+    },
+    {
+     "reading": "range",
+     "expect": null,
+     "below": 0.0,
+     "above": 0.0,
+     "from": "the definitions in this file's docstring: no 3 s window",
+     "oracle": null,
+     "oracle_passes": true
+    },
+    {
+     "reading": "momentary",
+     "kind": "max",
+     "span": [
+      0,
+      14400
+     ],
+     "expect": null,
+     "below": 0.0,
+     "above": 0.0,
+     "from": "the definitions in this file's docstring: fewer than 40 records",
+     "oracle": null,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 14400
+  },
+  {
+   "name": "shorter than a record",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.004,
+      "frames": 192,
+      "dbfs": -6.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "integrated",
+     "expect": null,
+     "below": 0.0,
+     "above": 0.0,
+     "from": "the definitions in this file's docstring: no record whole",
+     "oracle": null,
+     "oracle_passes": true
+    },
+    {
+     "reading": "sample_peak",
+     "expect": -6.0000004906757844,
+     "below": 0.001,
+     "above": 0.001,
+     "from": "by hand: frame 12 is the sine's crest, f32(10^-0.3)",
+     "oracle": -6.0000004906757844,
+     "oracle_passes": true
+    },
+    {
+     "reading": "true_peak",
+     "expect": -6.0,
+     "below": 4.90675784448058e-07,
+     "above": 0.2,
+     "from": "by hand: not below the sample peak, not above the sine's -6.0 dB plus [3341]'s +0.2 dB",
+     "oracle": -5.993304158377439,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 192
+  },
+  {
+   "name": "a lone sample",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.5,
+      "frames": 24000
+     },
+     {
+      "seconds": 2.0833333333333333e-05,
+      "frames": 1,
+      "amplitude": 0.9,
+      "hz": 0,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "constant"
+     },
+     {
+      "seconds": 0.49997916666666664,
+      "frames": 23999
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "sample_peak",
+     "expect": -0.9151500413110016,
+     "below": 0.001,
+     "above": 0.001,
+     "from": "by hand: f32(0.9); the taps never reach 1",
+     "oracle": -0.9151500413110016,
+     "oracle_passes": true
+    },
+    {
+     "reading": "true_peak",
+     "expect": -0.9151500413110016,
+     "below": 0.001,
+     "above": 0.001,
+     "from": "by hand: f32(0.9); the taps never reach 1",
+     "oracle": -0.9151500413110016,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 48000
+  },
+  {
+   "name": "a lone sample as the last frame",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 0.9999791666666666,
+      "frames": 47999
+     },
+     {
+      "seconds": 2.0833333333333333e-05,
+      "frames": 1,
+      "amplitude": 0.9,
+      "hz": 0,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "constant"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "sample_peak",
+     "expect": -0.9151500413110016,
+     "below": 0.001,
+     "above": 0.001,
+     "from": "by hand: f32(0.9); the taps never reach 1",
+     "oracle": -0.9151500413110016,
+     "oracle_passes": true
+    },
+    {
+     "reading": "true_peak",
+     "expect": -0.9151500413110016,
+     "below": 0.001,
+     "above": 0.001,
+     "from": "by hand: f32(0.9); the taps never reach 1",
+     "oracle": -0.9151500413110016,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 48000
+  },
+  {
+   "name": "40 Hz at 44.1 kHz",
+   "signal": {
+    "rate": 44100,
+    "segments": [
+     {
+      "seconds": 20.0,
+      "frames": 882000,
+      "dbfs": -20.0,
+      "hz": 40,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "integrated",
+     "expect": -26.257929953261243,
+     "below": 0.005,
+     "above": 0.005,
+     "from": "[BS1770] Tables 1 and 2: |H|^2 at 40 Hz; the fit deviates by 0.0038 there",
+     "oracle": -26.25444924559046,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 882000
+  },
+  {
+   "name": "100 Hz at 22.05 kHz",
+   "signal": {
+    "rate": 22050,
+    "segments": [
+     {
+      "seconds": 5.0,
+      "frames": 110250,
+      "dbfs": -20.0,
+      "hz": 100,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "integrated",
+     "expect": -21.82449809269376,
+     "below": 0.06,
+     "above": 0.06,
+     "from": "[BS1770] Tables 1 and 2: |H|^2 at 100 Hz; the fit's known deviation at this rate as tolerance",
+     "oracle": -21.77420670014862,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 110250
+  },
+  {
+   "name": "1000 Hz at 22.05 kHz",
+   "signal": {
+    "rate": 22050,
+    "segments": [
+     {
+      "seconds": 5.0,
+      "frames": 110250,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "integrated",
+     "expect": -19.993295603910457,
+     "below": 0.06,
+     "above": 0.06,
+     "from": "[BS1770] Tables 1 and 2: |H|^2 at 1000 Hz; the fit's known deviation at this rate as tolerance",
+     "oracle": -19.96408833151055,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 110250
+  },
+  {
+   "name": "100 Hz at 44.1 kHz",
+   "signal": {
+    "rate": 44100,
+    "segments": [
+     {
+      "seconds": 5.0,
+      "frames": 220500,
+      "dbfs": -20.0,
+      "hz": 100,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "integrated",
+     "expect": -21.82449809269376,
+     "below": 0.01,
+     "above": 0.01,
+     "from": "[BS1770] Tables 1 and 2: |H|^2 at 100 Hz; the fit's known deviation at this rate as tolerance",
+     "oracle": -21.821268387507512,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 220500
+  },
+  {
+   "name": "1000 Hz at 44.1 kHz",
+   "signal": {
+    "rate": 44100,
+    "segments": [
+     {
+      "seconds": 5.0,
+      "frames": 220500,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "integrated",
+     "expect": -19.993295603910457,
+     "below": 0.01,
+     "above": 0.01,
+     "from": "[BS1770] Tables 1 and 2: |H|^2 at 1000 Hz; the fit's known deviation at this rate as tolerance",
+     "oracle": -19.990544638706883,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 220500
+  },
+  {
+   "name": "100 Hz at 96 kHz",
+   "signal": {
+    "rate": 96000,
+    "segments": [
+     {
+      "seconds": 5.0,
+      "frames": 480000,
+      "dbfs": -20.0,
+      "hz": 100,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "integrated",
+     "expect": -21.82449809269376,
+     "below": 0.03,
+     "above": 0.03,
+     "from": "[BS1770] Tables 1 and 2: |H|^2 at 100 Hz; the fit's known deviation at this rate as tolerance",
+     "oracle": -21.846738241438434,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 480000
+  },
+  {
+   "name": "1000 Hz at 96 kHz",
+   "signal": {
+    "rate": 96000,
+    "segments": [
+     {
+      "seconds": 5.0,
+      "frames": 480000,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "integrated",
+     "expect": -19.993295603910457,
+     "below": 0.03,
+     "above": 0.03,
+     "from": "[BS1770] Tables 1 and 2: |H|^2 at 1000 Hz; the fit's known deviation at this rate as tolerance",
+     "oracle": -20.0106050895407,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 480000
+  },
+  {
+   "name": "100 Hz at 192 kHz",
+   "signal": {
+    "rate": 192000,
+    "segments": [
+     {
+      "seconds": 5.0,
+      "frames": 960000,
+      "dbfs": -20.0,
+      "hz": 100,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "integrated",
+     "expect": -21.82449809269376,
+     "below": 0.04,
+     "above": 0.04,
+     "from": "[BS1770] Tables 1 and 2: |H|^2 at 100 Hz; the fit's known deviation at this rate as tolerance",
+     "oracle": -21.85756514283153,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 960000
+  },
+  {
+   "name": "1000 Hz at 192 kHz",
+   "signal": {
+    "rate": 192000,
+    "segments": [
+     {
+      "seconds": 5.0,
+      "frames": 960000,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "integrated",
+     "expect": -19.993295603910457,
+     "below": 0.04,
+     "above": 0.04,
+     "from": "[BS1770] Tables 1 and 2: |H|^2 at 1000 Hz; the fit's known deviation at this rate as tolerance",
+     "oracle": -20.02034749953266,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 960000
+  },
+  {
+   "name": "full-scale floats",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 4.0,
+      "frames": 192000,
+      "amplitude": 3.4028234663852886e+38,
+      "hz": 12000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "square"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "sample_peak",
+     "expect": 770.6367883820725,
+     "below": 0.001,
+     "above": 0.001,
+     "from": "by hand: f32's largest value; the interpolated peak above it is held there",
+     "oracle": 770.6367883820725,
+     "oracle_passes": true
+    },
+    {
+     "reading": "true_peak",
+     "expect": 770.6367883820725,
+     "below": 0.001,
+     "above": 0.001,
+     "from": "by hand: f32's largest value; the interpolated peak above it is held there",
+     "oracle": 770.6367883820725,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 192000
+  },
+  {
+   "name": "left and right apart",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 5.0,
+      "frames": 240000,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     }
+    ],
+    "right_segments": [
+     {
+      "seconds": 5.0,
+      "frames": 240000,
+      "dbfs": -30.0,
+      "hz": 100,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "integrated",
+     "expect": -22.727668271007396,
+     "below": 0.005,
+     "above": 0.005,
+     "from": "[BS1770] Tables 1 and 2: |H|^2 of each side's tone",
+     "oracle": -22.727710978913382,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 240000
+  },
+  {
+   "name": "a NaN in the programme",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 5.0,
+      "frames": 240000,
+      "dbfs": -40.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 10.0,
+      "frames": 480000,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     }
+    ],
+    "non_finite": [
+     {
+      "frame": 240012,
+      "value": "nan",
+      "sides": [
+       0,
+       1
+      ]
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "integrated",
+     "expect": -20.058283271370883,
+     "below": 0.001,
+     "above": 0.001,
+     "from": "this script's reading of the signal with silence at the bad samples, in f64",
+     "oracle": -20.058283271370883,
+     "oracle_passes": true
+    },
+    {
+     "reading": "range",
+     "expect": 19.99999999049664,
+     "below": 0.001,
+     "above": 0.001,
+     "from": "this script's reading of the signal with silence at the bad samples, in f64",
+     "oracle": 19.99999999049664,
+     "oracle_passes": true
+    },
+    {
+     "reading": "true_peak",
+     "expect": -18.66440576710469,
+     "below": 0.001,
+     "above": 0.001,
+     "from": "this script's reading of the signal with silence at the bad samples, in f64",
+     "oracle": -18.66440576710469,
+     "oracle_passes": true
+    },
+    {
+     "reading": "sample_peak",
+     "expect": -19.99999987057016,
+     "below": 0.001,
+     "above": 0.001,
+     "from": "this script's reading of the signal with silence at the bad samples, in f64",
+     "oracle": -19.99999987057016,
+     "oracle_passes": true
+    },
+    {
+     "reading": "non_finite",
+     "expect": 2,
+     "below": 0,
+     "above": 0,
+     "from": "the bad samples, counted",
+     "oracle": 2,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 720000
+  },
+  {
+   "name": "an inf in the programme",
+   "signal": {
+    "rate": 48000,
+    "segments": [
+     {
+      "seconds": 5.0,
+      "frames": 240000,
+      "dbfs": -40.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     },
+     {
+      "seconds": 10.0,
+      "frames": 480000,
+      "dbfs": -20.0,
+      "hz": 1000,
+      "phase_deg": 0.0,
+      "fade_frames": 0,
+      "shape": "sine"
+     }
+    ],
+    "non_finite": [
+     {
+      "frame": 240012,
+      "value": "inf",
+      "sides": [
+       0
+      ]
+     },
+     {
+      "frame": 240036,
+      "value": "-inf",
+      "sides": [
+       1
+      ]
+     }
+    ]
+   },
+   "checks": [
+    {
+     "reading": "integrated",
+     "expect": -20.05828334376037,
+     "below": 0.001,
+     "above": 0.001,
+     "from": "this script's reading of the signal with silence at the bad samples, in f64",
+     "oracle": -20.05828334376037,
+     "oracle_passes": true
+    },
+    {
+     "reading": "range",
+     "expect": 19.999999990496644,
+     "below": 0.001,
+     "above": 0.001,
+     "from": "this script's reading of the signal with silence at the bad samples, in f64",
+     "oracle": 19.999999990496644,
+     "oracle_passes": true
+    },
+    {
+     "reading": "true_peak",
+     "expect": -18.66440576710469,
+     "below": 0.001,
+     "above": 0.001,
+     "from": "this script's reading of the signal with silence at the bad samples, in f64",
+     "oracle": -18.66440576710469,
+     "oracle_passes": true
+    },
+    {
+     "reading": "sample_peak",
+     "expect": -19.99999987057016,
+     "below": 0.001,
+     "above": 0.001,
+     "from": "this script's reading of the signal with silence at the bad samples, in f64",
+     "oracle": -19.99999987057016,
+     "oracle_passes": true
+    },
+    {
+     "reading": "non_finite",
+     "expect": 2,
+     "below": 0,
+     "above": 0,
+     "from": "the bad samples, counted",
+     "oracle": 2,
+     "oracle_passes": true
+    }
+   ],
+   "frames": 720000
+  }
+ ],
+ "cli": [
+  {
+   "case": "3341-1",
+   "project": "p40_input_48k.json",
+   "bars": 20
+  },
+  {
+   "case": "3341-19",
+   "project": "p40_input_48k.json",
+   "bars": 1
+  },
+  {
+   "case": "3342-1",
+   "project": "p40_input_48k.json",
+   "bars": 40
+  },
+  {
+   "case": "40 Hz at 44.1 kHz",
+   "project": "p40_input_44k.json",
+   "bars": 20
+  },
+  {
+   "case": "left and right apart",
+   "project": "p40_input_48k.json",
+   "bars": 5
+  },
+  {
+   "case": "a NaN in the programme",
+   "project": "p40_input_48k.json",
+   "bars": 15
+  },
+  {
+   "case": "an inf in the programme",
+   "project": "p40_input_48k.json",
+   "bars": 15
+  },
+  {
+   "case": "full-scale floats",
+   "project": "p40_input_48k.json",
+   "bars": 4
+  }
+ ],
+ "wrong_rate_reading": -25.588063397362138,
+ "rate_deviation": {
+  "8000": [
+   -0.03355214414142349,
+   0.5008456119179402
+  ],
+  "11025": [
+   0.022016068121348337,
+   0.291924865411189
+  ],
+  "22050": [
+   0.026143543985464715,
+   0.08164957567797326
+  ],
+  "44100": [
+   0.002614201595604557,
+   0.005347739473744148
+  ],
+  "48000": [
+   -1.7538223634240043e-11,
+   4.94892855834865e-12
+  ],
+  "88200": [
+   -0.025527320697631677,
+   -0.015118101623431256
+  ],
+  "96000": [
+   -0.02782242762378392,
+   -0.016730785155767827
+  ],
+  "192000": [
+   -0.0401947420386215,
+   -0.026332485297467862
+  ],
+  "384000": [
+   -0.04599601915521606,
+   -0.03144125758587667
+  ]
+ }
+}

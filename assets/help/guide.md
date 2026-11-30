@@ -290,6 +290,30 @@ clip's place in the sound, the clip moves with it and keeps playing what it play
 If the file on your disk changes after you edit it (it is longer or shorter now), the editor
 says so at the top. Your changes still apply.
 
+## Slice markers
+A slice marker marks where a slice of the sound begins: a dashed line with a round handle at the
+top of the waveform. Press **M** to put one where you last clicked (or where Play is while it
+plays), or double-click the thin strip just under the time ruler, where the handles sit. Drag a handle to move its marker;
+right-click or double-click the handle to remove it. **Clear slice markers** removes them all.
+While **Snap to zero** is lit, a new marker moves to the nearest point where the wave rises
+through zero, so slices start cleanly; hold **Alt** to put it exactly where you point. Markers
+change nothing you hear: they wait for **Split at markers** in the Playlist.
+
+## Playing slices from keys
+Once a sound has slice markers, **Slice to keys** on the slice markers' row turns its slices into
+keys you can play: a new channel named "<sound> slices" plays the first slice on C5, the next on
+C#5, and so on up the keyboard (64 slices at most), and a new pattern of the same name plays them
+back in order, so it sounds like the sound did. Change the pattern's notes to replay the slices
+in a new order. A new slice cuts the one before; light **Play to end** on that row (while the
+editor shows the new channel) to let each slice ring on to the sound's end instead; turning it
+off again turns "One note at a time" back on. **Slices on keys** on the same row is lit while the
+keys play slices: turn it off and every key plays the whole sound again, pitched, with your
+markers kept; light it again to go back to the slices. Each slice gets louder the harder you
+play, the same way the sampler does. Moving a slice marker moves what its key plays. While the
+keys play slices, Reverse and Start are dimmed in the instrument window. Giving the channel
+another sound file turns Slices on keys off, as the markers belonged to the old file. Opened
+from a clip on the Playlist, the pattern's clip lands just below it.
+
 ## Keeping a copy as a file
 **Save as new file…** writes the sound as you hear it to a new WAV file, named after the file
 with "(edited)" added, where your recordings go: the **samples** folder beside your project. The
@@ -414,7 +438,9 @@ left edge to trim the start.
 To move the sound inside a clip without moving the clip, hold **Ctrl** and **Shift** and drag
 the clip's body: drag right and earlier sound plays. To cut clips in two, select them, click the
 numbers along the top where the cut goes, and press **Ctrl+E** (Split in the Edit menu). With
-nothing selected, **Ctrl+E** cuts the clip under the mouse pointer where the pointer is.
+nothing selected, **Ctrl+E** cuts the clip under the mouse pointer where the pointer is. To cut
+selected audio clips at every bar, beat or step of the snap at once, press **Ctrl+Shift+E** (Chop
+at the snap in the Edit menu).
 
 To fade a clip in or out, point at it (or select it): a round handle shows at the top left
 and the top right of its body. Drag one inward; the hint bar shows how long the fade is, and the
@@ -429,6 +455,38 @@ marker turns stretching on, so the clip goes quiet for a moment while that is ma
 hits of selected clips up with the grid, press **Ctrl+Shift+Q** (Quantize audio in the Edit
 menu).
 
+## A loop's tempo
+Double-click an audio clip: its settings strip starts with the tempo read from its hits, such
+as "128.0 BPM · 2 bars". If it is half or double what you hear, press **÷2** or **×2**, or type
+the tempo (for this session only; it is not saved). **Fit to song** stretches the clip to the
+song's tempo; **Use as song tempo** sets the song to the clip's. Each is one undo step. The bars
+are shown only when the clip's length agrees with its beats; a reading with a question mark is
+worth checking with the metronome before you fit. A sound with no clear beat gets a guess from
+its length, or none; a tempo that drifts gets no reading; a fit does not follow a later change
+of the song's tempo.
+
+## Chopping a loop
+To cut a drum loop into hits you can move, rearrange or delete:
+
+1. Put the loop on a track and line its start up with a bar.
+2. **Chop at the grid**: choose **Beat** (or **Step** for smaller pieces) at the top of the
+   Playlist, select the clip and press **Ctrl+Shift+E**. Every piece plays exactly as before
+   until you move it.
+3. **Or mark the hits**: hold **Ctrl** and right-click the clip, choose **Edit sample…**, and in
+   the sample editor press **Find hits**. Slice markers appear where the hits begin, drawn dimmer
+   with hollow handles. Drag the **sensitivity** slider right for softer hits, left for fewer
+   (or point at it and press the Up and Down arrow keys).
+   Add any it missed by clicking just before the hit and pressing **M**, and drag a found marker
+   to keep it as your own.
+4. Back in the Playlist, Ctrl+right-click the clip again and choose **Split at markers** (it is in
+   the Edit menu too). The clip is cut at each marker.
+5. Drag the pieces around, delete some, or copy them. **Ctrl+Z** puts the clip back whole.
+
+A piece moved away gets a tiny fade at its edges, so it does not click. Lines and markers inside
+a clip's fade, or closer than 2 ms to another cut, are left uncut, and the bar at the bottom says
+how many.
+
+## A clip's settings
 Double-click the clip for its stretch settings at the top of the Playlist: **Stretch** keeps the
 pitch and gives a **Pitch** of its own, **Resample** plays faster or slower with the pitch moving
 too, and **None** plays the file as it is; **Length** says how long it plays next to its file. The
@@ -678,6 +736,46 @@ bass, adds up and gets there quickly. So every new project starts with a **Limit
 master, holding the peaks just under the top (−0.3 dB). A project saved before the Limiter came
 keeps its master as it was; add one with **+ Add effect**.
 
+To see how loud the song is and how high its peaks reach, press **7** or choose **Edit →
+Meters…**: the Meters window measures the master as it plays.
+
+## Measuring loudness
+How loud a song sounds is not the same as how high its peaks reach. The Meters window (**7**, or
+**Edit → Meters…**) measures both on the master, what you hear, while the song plays.
+
+![The Meters window: the spectrum at the top, the peak meters and the loudness numbers under it](meters.png)
+
+Loudness is counted in LUFS. The numbers are below zero, and closer to zero is louder.
+- **Momentary**: how loud the last moment was (under half a second).
+- **Short-term**: how loud the last 3 seconds were.
+- **Integrated**: how loud everything played since **Reset** is; play the song through and it is
+  the whole song's. This is the number people mean when they ask how loud a song is.
+- **Range**: how far the loudness moves between the quiet parts and the loud ones, in LU (one LU
+  is one step on the LUFS scale). It settles once about a minute of the song has played.
+- **True peak max**: the highest point the wave reaches, counting between the samples too, in
+  dBTP.
+- **Peak max**: the highest single sample, in dBFS.
+
+**Reset** starts Integrated, Range and the two peaks again; opening another song does too.
+
+Streaming services turn every song to about −14 LUFS, so a louder song is turned down and
+gains nothing. Some aim for −16, and broadcast in Europe uses −23 (marked EBU on the window's
+bar). Choose yours under **Target**: Integrated turns green when it is within 1 of it. These are
+guides, not rules: a quiet song can stay quiet.
+
+The Limiter holds every sample under −0.3 dB. Between two samples the wave can rise a little
+higher than either of them, and that is what True peak shows. Above about −1, some players may
+crackle; turn the master down a little.
+
+The curve at the top shows how loud each part of the sound is, from the deepest bass on the left
+to the highest sounds on the right, with a grey line keeping each part's peak for a moment.
+**Tilt** leans the curve so that a balanced mix looks about flat, which makes too much bass or
+too much top easy to spot.
+
+When a WAV or MP3 export ends, its report shows the file's numbers the same way: Integrated,
+Loudness range, True peak and Sample peak (the window's Peak max), with your target beside
+Integrated.
+
 ## Plugins
 Dawsome hosts CLAP and VST® 3 plugins, instruments and effects made by others. Surge XT, a free
 synthesizer, comes with Dawsome and is listed under Plugins in the Library. A plugin installed in
@@ -708,6 +806,8 @@ other people and other programs can play or open.
   **Bars** how long. A WAV file can be 16-bit, 24-bit or 32-bit float; an MP3 is 320 kbps.
 - A 16-bit WAV gets dither, a faint hiss far below the music, so quiet fades end smoothly rather
   than in steps. Set **Dither** to Off in the export window to leave it out.
+- When the export ends, a report says how loud the file is and how high its peaks reach (see
+  **Measuring loudness**). **OK**, Enter or Esc closes it.
 - **Export stems…** writes a WAV file for each Playlist track, and one of the master, each as long
   as the song, so the song can be mixed somewhere else.
 
@@ -876,6 +976,8 @@ the faders to balance, and the Limiter kept on the master.
 - Listen quietly. A good mix still makes sense at a low volume.
 - Listen on something else too: headphones, your phone, other speakers.
 - Check that nothing is still muted or soloed from mixing.
+- Open the Meters (**7**), press **Reset** and play the song from the start to the end. For
+  streaming, Integrated near −14 and True peak max under −1 are a good place to be.
 
 ## Try this
 Take the melody out of the first verse, and let it come in at the chorus. Listen to how much

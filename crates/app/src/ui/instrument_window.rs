@@ -865,9 +865,30 @@ impl Controls<'_> {
         }
     }
 
-    /// Whether `control` acts now: the cutoff and resonance only with the filter on.
+    /// Whether `control` acts now: the cutoff and resonance only with the filter on, the start
+    /// only while the sampler does not play its slices from keys (a slice reads a part).
     fn acts(&self, control: Control) -> bool {
-        !matches!(control, Control::Cutoff | Control::Resonance) || self.channel.sound.filter
+        match control {
+            Control::Cutoff | Control::Resonance => self.channel.sound.filter,
+            Control::Start => !self.sliced(),
+            _ => true,
+        }
+    }
+
+    /// Whether the sampler plays its slices from keys: Reverse and Start dim and take no press,
+    /// as the engine refuses either with slices.
+    fn sliced(&self) -> bool {
+        self.channel.sound.slices.is_on()
+    }
+
+    /// The hint line's word for `part`: Reverse and Start say why they are dim while the sampler
+    /// plays its slices.
+    fn hover(&self, part: Part) -> Hover {
+        match part {
+            Part::Flag(Flag::Reverse) if self.sliced() => Hover::Sound(SoundPart::SlicedReverse),
+            Part::Control(Control::Start) if self.sliced() => Hover::Sound(SoundPart::SlicedStart),
+            _ => hover_of(part),
+        }
     }
 
     fn draw_part(&self, frame: &mut Frame, placed: &Placed) {
@@ -926,13 +947,12 @@ impl Controls<'_> {
                     style::palette().led_off
                 };
                 frame.fill(&Path::circle(center, LIGHT_RADIUS), color);
-                label(
-                    frame,
-                    placed.label,
-                    placed.label_at,
-                    style::palette().text,
-                    size::DENSE,
-                );
+                let words = if part == Part::Flag(Flag::Reverse) && self.sliced() {
+                    style::palette().text_disabled
+                } else {
+                    style::palette().text
+                };
+                label(frame, placed.label, placed.label_at, words, size::DENSE);
             }
             (Look::Chooser, _) => {
                 centered(
@@ -972,9 +992,11 @@ impl canvas::Program<Message> for Controls<'_> {
                     Part::Gate(gate) => {
                         return Some(send(InstrumentMessage::Gate(gate)).and_capture());
                     }
+                    Part::Flag(Flag::Reverse) if self.sliced() => return None,
                     Part::Flag(flag) => {
                         return Some(send(InstrumentMessage::Toggle(flag)).and_capture());
                     }
+                    Part::Control(Control::Start) if self.sliced() => return None,
                     Part::Control(control) => control,
                     Part::Insert => return None,
                 };
@@ -1017,7 +1039,7 @@ impl canvas::Program<Message> for Controls<'_> {
                 let now = cursor
                     .position_in(bounds)
                     .and_then(|at| self.strip.hit(at))
-                    .map(|placed| hover_of(placed.part));
+                    .map(|placed| self.hover(placed.part));
                 hover_change(&mut state.hover, now)
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
@@ -2212,6 +2234,47 @@ mod tests {
         assert_eq!(Control::Volume.text(0.5), "\u{2212}6.0 dB");
         assert_eq!(Control::Volume.text(4.0), "+12.0 dB");
         assert_eq!(Control::Volume.text(1.0), "0.0 dB");
+    }
+
+    // On a sampler playing its slices from keys, Reverse and Start are dim: neither acts, a
+    // press on either sends nothing (the engine refuses both with slices), and the hint line
+    // says why; with the slices off they act and press as before.
+    #[test]
+    fn reverse_and_start_are_dim_on_a_sampler_playing_its_slices() {
+        use crate::ui::instrument_layout::Part;
+        use dawsome_engine::project::SliceMode;
+        let mut channel = Channel::sampler("kick", "kick.wav");
+        let cache = canvas::Cache::new();
+        let at =
+            |controls: &Controls<'_>, part| controls.strip.find(part).expect("placed").hit.center();
+        let press = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        let reverse = Part::Flag(Flag::Reverse);
+        let start = Part::Control(Control::Start);
+        {
+            let plain = kick_strip(&channel, &cache);
+            assert!(plain.acts(Control::Start));
+            assert_eq!(plain.hover(reverse), hover_of(reverse));
+            let mut state = ControlsState::default();
+            let spot = at(&plain, reverse);
+            assert_eq!(
+                strip_event(&plain, &mut state, press.clone(), spot),
+                Some(InstrumentMessage::Toggle(Flag::Reverse))
+            );
+        }
+        channel.sound.slices = SliceMode::Keys;
+        let keyed = kick_strip(&channel, &cache);
+        assert!(!keyed.acts(Control::Start));
+        assert_eq!(keyed.hover(reverse), Hover::Sound(SoundPart::SlicedReverse));
+        assert_eq!(keyed.hover(start), Hover::Sound(SoundPart::SlicedStart));
+        for part in [reverse, start] {
+            let mut state = ControlsState::default();
+            let spot = at(&keyed, part);
+            assert_eq!(
+                strip_event(&keyed, &mut state, press.clone(), spot),
+                None,
+                "{part:?}"
+            );
+        }
     }
 
     /// The strip's canvas taking `event` with the cursor at `at` (strip coordinates): the

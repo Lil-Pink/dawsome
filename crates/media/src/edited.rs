@@ -252,6 +252,33 @@ mod tests {
         dir
     }
 
+    // Slice markers are marks: a list with them has its ops' cache name and digest, so a marker
+    // added or moved makes no sound anew (gen_p41's markers-only list: no ops, two markers, named
+    // as no list; with an op, named as that op alone).
+    #[test]
+    fn slice_markers_leave_the_cache_name_and_the_digest_as_they_were() {
+        let dir = temp_dir("markers");
+        let file = dir.join("ramp.wav");
+        let ramp = SampleBuffer::mono((0..1000).map(|k| k as f32 / 1024.0).collect());
+        write_float_wav(&ramp, 44_100, &file).expect("writes");
+        let marked = |ops: Vec<SoundOp>, markers: Vec<u64>| SoundEdits {
+            ops,
+            source: None,
+            markers,
+            found_hits: None,
+        };
+        let reverse = vec![SoundOp::Reverse { from: 0, to: 1000 }];
+        for ops in [Vec::new(), reverse] {
+            let plain = marked(ops.clone(), Vec::new());
+            let with = marked(ops, vec![12, 300]);
+            assert_eq!(
+                cache_name(&file, 44_100, &with),
+                cache_name(&file, 44_100, &plain)
+            );
+            assert_eq!(digest(&file, &with), digest(&file, &plain));
+        }
+    }
+
     // A long result is written once and found again by its name, which the file's identity and
     // the list make: another list, another name. A short one stays in memory. The base's ops are
     // not applied twice.
@@ -270,6 +297,8 @@ mod tests {
         let edits = SoundEdits {
             ops: vec![SoundOp::Reverse { from: 0, to: 1000 }, gain],
             source: None,
+            markers: Vec::new(),
+            found_hits: None,
         };
         let job = EditJob {
             file: file.clone(),
@@ -303,6 +332,8 @@ mod tests {
         let other = SoundEdits {
             ops: vec![SoundOp::Reverse { from: 0, to: 999 }],
             source: None,
+            markers: Vec::new(),
+            found_hits: None,
         };
         assert_ne!(
             cache_name(&file, 44_100, &other),
@@ -360,6 +391,8 @@ mod tests {
         let edits = SoundEdits {
             ops: vec![SoundOp::Reverse { from: 0, to: 10 }],
             source: None,
+            markers: Vec::new(),
+            found_hits: None,
         };
         let file = dir.join("long.wav");
         let length = 3 * END_BYTES as usize;

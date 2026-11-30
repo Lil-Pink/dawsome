@@ -87,7 +87,8 @@ impl Help {
 
 impl App {
     /// The pop-out windows follow their state ([`App::sync_windows`]), the Help window, the
-    /// parameter window, the sample editor and the popped panels' windows too: after every
+    /// parameter window, the sample editor, the Jam and Meters windows and the popped panels'
+    /// windows too: after every
     /// message, and once at start for the windows the command line or the saved layout opened.
     pub fn sync_pop_outs(&mut self) -> Task<Message> {
         let others = self.sync_windows();
@@ -95,7 +96,16 @@ impl App {
         let editor = self.sync_sample_editor_window();
         let panels = self.sync_panel_windows();
         let jam = self.sync_jam_window();
-        Task::batch([others, help, self.sync_param_window(), editor, panels, jam])
+        let meters = self.sync_meters_window();
+        Task::batch([
+            others,
+            help,
+            self.sync_param_window(),
+            editor,
+            panels,
+            jam,
+            meters,
+        ])
     }
 
     /// Opens the Help window's own window while Help is open and closes it once it is not,

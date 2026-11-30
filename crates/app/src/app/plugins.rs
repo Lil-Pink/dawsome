@@ -159,18 +159,36 @@ impl App {
         task
     }
 
-    /// Shows what a scripted run's `--show` asks for over the window at start.
-    pub fn show_at_start(&mut self, shown: crate::args::Shown) {
-        match shown {
+    /// Shows what a scripted run's `--show` asks for over the window at start; a measured shot
+    /// that cannot render its song fails the run.
+    pub fn show_at_start(&mut self, shown: crate::args::Shown) -> Task<Message> {
+        let measured = match shown {
             crate::args::Shown::Export => {
                 self.open_export(super::export::ExportKind::Wav);
+                Ok(())
             }
-            crate::args::Shown::EditMenu => self.edit_menu = true,
+            crate::args::Shown::ExportReport => self.show_export_report_at_start(),
+            crate::args::Shown::EditMenu => {
+                self.edit_menu = true;
+                Ok(())
+            }
             crate::args::Shown::Help(section) => {
                 self.help.open = true;
                 let _ = self.help_message(crate::ui::help_window::HelpMessage::Show(section));
+                Ok(())
             }
-            crate::args::Shown::Jam { window } => self.show_jam_at_start(window),
+            crate::args::Shown::Jam { window } => {
+                self.show_jam_at_start(window);
+                Ok(())
+            }
+            crate::args::Shown::Meters => self.show_meters_at_start(),
+        };
+        match measured {
+            Ok(()) => Task::none(),
+            Err(reason) => self
+                .headless
+                .fail(&format!("--show: {reason}"))
+                .map(Message::Headless),
         }
     }
 
@@ -1502,7 +1520,7 @@ pub(super) mod app_tests {
     }
 
     // An export whose plugin fails part way (the fail variant, from its fifth block on) says so
-    // once, by name, beside "Exported".
+    // once, by name, in the export's report.
     #[test]
     fn an_export_names_a_plugin_that_failed_once() {
         let dir = temp_dir("fail_export");
@@ -1535,10 +1553,14 @@ pub(super) mod app_tests {
         let _ = app.update(export(ExportMessage::Bars("20".into())));
         let _ = app.update(export(ExportMessage::Start));
         let _ = app.update(export(ExportMessage::Picked(Some(dir.join("fail")))));
-        let notice = app.notice.as_deref().unwrap_or_default();
-        assert!(notice.starts_with("Exported "), "{notice}");
+        let report = app.export_report().expect("the export's report");
+        assert_eq!(report.file, "fail.wav");
+        // Measured on the render's own thread and handed back: every frame of the 20 bars.
+        assert!(report.loudness.frames > 0, "{:?}", report.loudness);
         let named = "Plugin failed: Dawsome Test Fail: it failed while processing";
-        assert_eq!(notice.matches(named).count(), 1, "{notice}");
+        let failures = &report.failures;
+        let named_once = failures.iter().filter(|line| line.contains(named)).count();
+        assert_eq!(named_once, 1, "{failures:?}");
     }
 
     /// An app on p7_sine with the variant `id` (a `clap:` id) named `name` in place of the sine,

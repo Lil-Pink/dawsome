@@ -1,0 +1,53 @@
+{
+  "about": "Tempo detection's held-out set, written with its truths before the rule's constants were frozen (2026-11-26). Each sound is built by gen_p44_expected.py's `build` from the recipe below (its own seeds, none of the ten cases'). Truth = the tempo the sound was built at (quarter-note BPM, as the song's tempo counts it). Run only once a change to the rule is finished, never while tuning it: gen_p44_expected.py --holdout DIR writes the sounds and the restatement's readings; a constant changed after seeing them needs a written reason and new cases. song_mbpm: the song tempo the reading is asked for (the half/double rule). Pass: the reading within tolerance_mbpm of the truth and its level among levels.",
+  "cases": [
+    {
+      "name": "h97_kit",
+      "truth_mbpm": 97000, "song_mbpm": 120000, "tolerance_mbpm": 300, "levels": ["sure", "unsure"],
+      "sound": {"rate": 48000, "sides": 1, "seed": 201, "tempo": 97000, "beats": 32,
+                "layers": [{"hit": "kick", "every": 96, "at": [0], "height": 0.8, "vary": 20},
+                           {"hit": "hat", "every": 96, "at": [48], "height": 0.3, "vary": 30},
+                           {"hit": "snare", "every": 384, "at": [96, 288], "height": 0.6, "vary": 20}],
+                "jitter_ms": 5}
+    },
+    {
+      "name": "h141_5_mid_beat",
+      "truth_mbpm": 141500, "song_mbpm": 120000, "tolerance_mbpm": 300, "levels": ["sure", "unsure"],
+      "sound": {"rate": 44100, "sides": 2, "seed": 202, "tempo": 141500, "beats": 24, "end_ticks": 2344,
+                "layers": [{"hit": "kick", "every": 96, "at": [0], "height": 0.8},
+                           {"hit": "hat", "every": 96, "at": [48], "height": 0.25, "vary": 30}]}
+    },
+    {
+      "name": "h163_sixteenths_noise",
+      "truth_mbpm": 163000, "song_mbpm": 120000, "tolerance_mbpm": 300, "levels": ["sure", "unsure"],
+      "sound": {"rate": 48000, "sides": 1, "seed": 203, "tempo": 163000, "beats": 40, "noise": 0.01,
+                "layers": [{"hit": "kick", "every": 96, "at": [0], "height": 0.8},
+                           {"hit": "hat", "every": 96, "at": [24, 48, 72], "height": 0.2, "vary": 40}],
+                "jitter_ms": 3}
+    },
+    {
+      "name": "h6_8_at_104",
+      "truth_mbpm": 104000, "song_mbpm": 120000, "tolerance_mbpm": 300, "levels": ["sure", "unsure"],
+      "sound": {"rate": 48000, "sides": 1, "seed": 204, "tempo": 104000, "beats": 36,
+                "layers": [{"hit": "kick", "every": 288, "at": [0], "height": 0.8},
+                           {"hit": "snare", "every": 288, "at": [144], "height": 0.6},
+                           {"hit": "hat", "every": 48, "at": [0], "height": 0.25, "vary": 30}]}
+    },
+    {
+      "name": "h86_sixteenth_shuffle",
+      "truth_mbpm": 86000, "song_mbpm": 120000, "tolerance_mbpm": 300, "levels": ["sure", "unsure"],
+      "sound": {"rate": 48000, "sides": 1, "seed": 205, "tempo": 86000, "beats": 32,
+                "layers": [{"hit": "kick", "every": 96, "at": [0], "height": 0.8},
+                           {"hit": "snare", "every": 192, "at": [96], "height": 0.6},
+                           {"hit": "hat", "every": 96, "at": [0, 32, 48, 80], "height": 0.2, "vary": 40}]}
+    },
+    {
+      "name": "h124_four_bars_44k",
+      "truth_mbpm": 124000, "song_mbpm": 120000, "tolerance_mbpm": 0, "levels": ["sure"], "beats": 16,
+      "sound": {"rate": 44100, "sides": 2, "seed": 206, "tempo": 124000, "beats": 16, "noise": 0.005,
+                "layers": [{"hit": "kick", "every": 96, "at": [0], "height": 0.8},
+                           {"hit": "hat", "every": 96, "at": [48], "height": 0.3, "vary": 30},
+                           {"hit": "snare", "every": 192, "at": [96], "height": 0.6}]}
+    }
+  ]
+}

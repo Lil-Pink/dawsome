@@ -14,6 +14,7 @@ pub mod gate;
 pub mod instrument;
 pub mod laws;
 pub mod limiter;
+pub mod loudness;
 pub mod parts;
 pub mod phaser;
 pub(crate) mod pitch;

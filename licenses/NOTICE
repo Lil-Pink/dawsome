@@ -9,9 +9,9 @@ Dawsome is distributed in the hope that it will be useful, but WITHOUT ANY WARRA
 the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General
 Public License for more details. The full text is in LICENSE.
 
-Dawsome contains code ported from Airwindows (MIT license) and builds in libraries under their
-own licenses. Most are under MIT or Apache-2.0; these are under others, or under one in
-addition (Linux or Windows: built in on that platform only):
+Dawsome contains code ported from Airwindows and the K-weighting constants of libebur128 (both MIT
+license) and builds in libraries under their own licenses. Most are under MIT or Apache-2.0; these
+are under others, or under one in addition (Linux or Windows: built in on that platform only):
 
   LGPL-2.0-or-later                     LAME (the C library, lame.sourceforge.io)
   LGPL-3.0                              mp3lame-sys, mp3lame-encoder
@@ -19,10 +19,9 @@ addition (Linux or Windows: built in on that platform only):
                                         symphonia-bundle-mp3, symphonia-codec-pcm,
                                         symphonia-codec-vorbis, symphonia-format-ogg,
                                         symphonia-format-riff, symphonia-metadata,
-                                        symphonia-utils-xiph, option-ext,
+                                        symphonia-common, option-ext,
                                         audio_thread_priority (Linux)
   BSD-3-Clause                          tiny-skia, tiny-skia-path
-  (Apache-2.0 OR MIT) AND BSD-3-Clause  encoding_rs
   BSD-2-Clause                          arrayref, kamadak-exif, mutate_once
   ISC                                   libloading
   Zlib                                  foldhash, slotmap

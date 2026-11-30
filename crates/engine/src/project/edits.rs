@@ -20,15 +20,33 @@ pub const EDIT_GAIN_RANGE: RangeInclusive<i32> = -4800..=2400;
 /// Where a normalize puts the loudest value, in hundredths of a dB: −48 dB to full scale.
 pub const NORMALIZE_RANGE: RangeInclusive<i32> = -4800..=0;
 
+/// The most slice markers one sound holds, placed by hand and found together.
+pub const MAX_SLICE_MARKERS: usize = 256;
+
+/// The highest sensitivity Find hits takes (0 finds the fewest hits, this the most).
+pub const MAX_SENSITIVITY: u8 = 100;
+
+/// The sensitivity Find hits starts at: the one the transient marks and Quantize audio use.
+pub const DEFAULT_SENSITIVITY: u8 = 50;
+
 /// A sound's edits, applied in order as an undo history replays. Written
-/// `"edits":{"ops":[...],"source":{"frames":..,"rate":..}}` after the channel's sound settings,
-/// only when it holds an op. An object, so what a later build keeps beside the ops (markers)
-/// has a place without changing this shape; fields it does not know are read past, since none
-/// of them plays (a build before `source` reads past it too: it is what the list saw, not what
-/// it does).
+/// `"edits":{"ops":[...],"source":{"frames":..,"rate":..},"markers":[...],"found_hits":{..}}`
+/// after the channel's sound settings, only when it holds an op, a slice marker or what Find
+/// hits found ([`nothing_to_write`]). An object, so what a later build keeps beside the ops has
+/// a place without changing this shape; fields it does not know are read past, since none of
+/// them plays (a build before `source`, `markers` or `found_hits` reads past them too: they are
+/// what the list saw and where it is marked, not what it does).
 ///
 /// Two lists are one (equal, ordered and hashed alike, one cache key) when their ops are:
-/// `source` says what the file was when the list began, which changes nothing that plays.
+/// `source` says what the file was when the list began, `markers` and `found_hits` where it is
+/// marked, which change nothing that plays. Why it matters: compile keys, cache names, the waveform looks and
+/// the DAWproject export all key on what plays, and a marker moved must not make the sound anew.
+/// Never read the markers (or `source`) from a map key: keys compare by ops alone, so a map keeps
+/// the first key it was given and a later list of the same ops finds that one, its markers too
+/// (`a_map_keyed_by_lists_keeps_the_first_keys_markers`). No caller does: the compiler's sound
+/// keys, media's edited cache and the waveform looks read a key's ops alone.
+///
+/// [`nothing_to_write`]: Self::nothing_to_write
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SoundEdits {
     #[serde(default)]
@@ -38,6 +56,29 @@ pub struct SoundEdits {
     /// in a list from before it was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<EditsSource>,
+    /// The slice markers: frames of the sound as the ops leave it where a slice begins, sorted,
+    /// each once, each strictly inside the sound (its start and end are a slice's edges
+    /// already), at most [`MAX_SLICE_MARKERS`]. Marks only: nothing plays them. Each op appended
+    /// carries them by its frame map ([`SoundOp::map_marker`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub markers: Vec<u64>,
+    /// The slice markers Find hits placed, beside those placed by hand (`markers`), and the
+    /// sensitivity it found them at: written once Find hits has run, even when it found none,
+    /// so the sensitivity stays. Frames as `markers`' are, none of them also a hand-placed one;
+    /// the sound's slice markers are both lists together ([`slice_markers`]).
+    ///
+    /// [`slice_markers`]: Self::slice_markers
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub found_hits: Option<FoundHits>,
+}
+
+/// What Find hits found in a sound: the slice markers it placed and the sensitivity it found
+/// them at, 0 to [`MAX_SENSITIVITY`]. Marks only, like the hand-placed markers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoundHits {
+    pub sensitivity: u8,
+    #[serde(default)]
+    pub frames: Vec<u64>,
 }
 
 /// What a sound's edit list found when its first op was made: the sound's length in `frames`
@@ -111,6 +152,16 @@ fn is_zero(value: &i32) -> bool {
     *value == 0
 }
 
+/// The first marker of `markers` at frame 0 or not after the one before it, by its place.
+fn out_of_place(markers: &[u64]) -> Option<(usize, u64)> {
+    let after = |index: usize| index.checked_sub(1).map_or(0, |before| markers[before]);
+    markers
+        .iter()
+        .enumerate()
+        .find(|&(index, &frame)| frame <= after(index))
+        .map(|(index, &frame)| (index, frame))
+}
+
 /// What makes a list one no sound can hold, by the op it is in (counted from 0).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditsProblem {
@@ -120,6 +171,16 @@ pub enum EditsProblem {
     EmptyRange { index: usize, from: u64, to: u64 },
     /// A gain or a normalize's target outside its range.
     Gain { index: usize, centi_db: i32 },
+    /// More slice markers than [`MAX_SLICE_MARKERS`], placed by hand and found together.
+    TooManyMarkers(usize),
+    /// A slice marker at frame 0, or not after the one before it (out of order, or twice).
+    MarkerOutOfPlace { index: usize, frame: u64 },
+    /// A found slice marker at frame 0, or not after the one before it.
+    FoundOutOfPlace { index: usize, frame: u64 },
+    /// A frame that is a slice marker in both lists.
+    MarkedTwice(u64),
+    /// Find hits' sensitivity past [`MAX_SENSITIVITY`].
+    Sensitivity(u8),
 }
 
 impl SoundOp {
@@ -202,6 +263,40 @@ impl SoundOp {
         }
     }
 
+    /// Where a slice marker at `marker` of a sound of `frames` frames is after the op: where
+    /// [`map_frame`](Self::map_frame) takes its frame, but inside a reverse's range, where the
+    /// marker mirrors to `lo + hi − marker`. Why the mirror: a marker is the edge between two
+    /// frames, and a reverse turns round the frames between its range's edges, so each slice
+    /// keeps its own audio. A marker it takes onto the sound's start or end is
+    /// [`settled`](SoundEdits::settled) away.
+    pub fn map_marker(&self, frames: u64, marker: u64) -> u64 {
+        match *self {
+            SoundOp::Reverse { .. } => self.mirror(frames, marker),
+            _ => self.map_frame(frames, marker),
+        }
+    }
+
+    /// Where a slice marker at `marker` of the sound after the op (of `frames` frames before
+    /// it) was before it: [`unmap_frame`](Self::unmap_frame)'s frame, or the reverse's mirror,
+    /// its own inverse.
+    pub fn unmap_marker(&self, frames: u64, marker: u64) -> u64 {
+        match *self {
+            SoundOp::Reverse { .. } => self.mirror(frames, marker),
+            _ => self.unmap_frame(frames, marker),
+        }
+    }
+
+    /// `marker` mirrored about the middle of the op's range on a sound of `frames` frames, when
+    /// it lies strictly inside it; else where it is.
+    fn mirror(&self, frames: u64, marker: u64) -> u64 {
+        let (lo, hi) = self.cut(frames);
+        if lo < marker && marker < hi {
+            lo + hi - marker
+        } else {
+            marker
+        }
+    }
+
     fn problem(&self, index: usize) -> Option<EditsProblem> {
         let (from, to) = self.span();
         if to <= from {
@@ -225,11 +320,87 @@ impl SoundEdits {
         self.ops.is_empty()
     }
 
-    /// The list with `op` after its own (what it found of the sound kept).
-    pub fn with(&self, op: SoundOp) -> Self {
+    /// Whether the list has nothing the project file keeps: no op, no slice marker and nothing
+    /// Find hits found. What decides whether a channel writes its edits, and whether a project
+    /// needs [`EDITS_FORMAT_VERSION`](crate::project::EDITS_FORMAT_VERSION). Why apart from
+    /// [`is_empty`](Self::is_empty): a list of markers alone plays the file as it is, but is
+    /// written.
+    pub fn nothing_to_write(&self) -> bool {
+        self.ops.is_empty() && self.markers.is_empty() && self.found_hits.is_none()
+    }
+
+    /// Whether the two lists are the same in every field, the slice markers (both lists) and
+    /// what the first op found too: what the document holds, where `==` asks only whether they
+    /// play alike.
+    pub fn same_document(&self, other: &Self) -> bool {
+        self.ops == other.ops
+            && self.source == other.source
+            && self.markers == other.markers
+            && self.found_hits == other.found_hits
+    }
+
+    /// The sound's slice markers, placed by hand and found together, sorted: what Split at
+    /// markers cuts at and the sample editor draws. Every reader of "the sound's slice markers"
+    /// reads this, so neither list is forgotten.
+    pub fn slice_markers(&self) -> Vec<u64> {
+        let mut all = self.markers.clone();
+        all.extend_from_slice(self.found_frames());
+        all.sort_unstable();
+        all.dedup();
+        all
+    }
+
+    /// The slice markers Find hits placed (none before it has run).
+    pub fn found_frames(&self) -> &[u64] {
+        self.found_hits
+            .as_ref()
+            .map_or(&[], |found| found.frames.as_slice())
+    }
+
+    /// The list with `op` after its own (what it found of the sound kept), its slice markers
+    /// (both lists) carried through it as [`settled`](Self::settled) says, a found one taken
+    /// onto a hand-placed one dropped (the hand's stands), the sound `frames` frames long before
+    /// it.
+    pub fn with(&self, op: SoundOp, frames: u64) -> Self {
         let mut ops = self.ops.clone();
         ops.push(op);
-        Self { ops, ..*self }
+        let after = op.frames_after(frames);
+        let carry =
+            |list: &[u64]| Self::settled(list.iter().map(|&m| op.map_marker(frames, m)), after);
+        let markers = carry(&self.markers);
+        let found_hits = self.found_hits.as_ref().map(|found| FoundHits {
+            sensitivity: found.sensitivity,
+            frames: Self::apart(carry(&found.frames), &markers),
+        });
+        Self {
+            ops,
+            source: self.source,
+            markers,
+            found_hits,
+        }
+    }
+
+    /// `found` (sorted) less the frames `hand` (sorted) holds: where both lists would mark one
+    /// frame, the hand-placed marker stands.
+    pub fn apart(found: Vec<u64>, hand: &[u64]) -> Vec<u64> {
+        found
+            .into_iter()
+            .filter(|frame| hand.binary_search(frame).is_err())
+            .collect()
+    }
+
+    /// The list of `markers` a sound of `frames` frames holds: those strictly inside it, sorted,
+    /// two at one frame made one. Why each op ends in it: a marker an op takes onto the sound's
+    /// start or end (a crop's outside) marks an edge there is already, and two an op takes
+    /// together (a delete closing up) mark one edge.
+    pub fn settled(markers: impl IntoIterator<Item = u64>, frames: u64) -> Vec<u64> {
+        let mut settled: Vec<u64> = markers
+            .into_iter()
+            .filter(|&marker| 0 < marker && marker < frames)
+            .collect();
+        settled.sort_unstable();
+        settled.dedup();
+        settled
     }
 
     /// Whether the sound it plays through is not the one its first op was made on: `frames`
@@ -241,15 +412,43 @@ impl SoundEdits {
     }
 
     /// The first thing that makes the list one no sound can hold: too many ops, an op over no
-    /// frames, a gain out of its range.
+    /// frames, a gain out of its range, too many slice markers (both lists together), a marker
+    /// of either list at frame 0 or not after the one before it, a frame in both lists, Find
+    /// hits' sensitivity past [`MAX_SENSITIVITY`]. (A marker past the sound's end the list
+    /// cannot tell: it does not hold the sound's length; the marker edits refuse one.)
     pub fn problem(&self) -> Option<EditsProblem> {
         if self.ops.len() > MAX_SOUND_EDITS {
             return Some(EditsProblem::TooMany(self.ops.len()));
         }
-        self.ops
-            .iter()
-            .enumerate()
-            .find_map(|(index, op)| op.problem(index))
+        let found = self.found_frames();
+        let marked = self.markers.len() + found.len();
+        if marked > MAX_SLICE_MARKERS {
+            return Some(EditsProblem::TooManyMarkers(marked));
+        }
+        if let Some(sensitivity) = self
+            .found_hits
+            .as_ref()
+            .map(|found| found.sensitivity)
+            .filter(|&sensitivity| sensitivity > MAX_SENSITIVITY)
+        {
+            return Some(EditsProblem::Sensitivity(sensitivity));
+        }
+        let mut ops = self.ops.iter().enumerate();
+        ops.find_map(|(index, op)| op.problem(index))
+            .or_else(|| {
+                out_of_place(&self.markers)
+                    .map(|(index, frame)| EditsProblem::MarkerOutOfPlace { index, frame })
+            })
+            .or_else(|| {
+                out_of_place(found)
+                    .map(|(index, frame)| EditsProblem::FoundOutOfPlace { index, frame })
+            })
+            .or_else(|| {
+                found
+                    .iter()
+                    .find(|frame| self.markers.binary_search(frame).is_ok())
+                    .map(|&frame| EditsProblem::MarkedTwice(frame))
+            })
     }
 
     /// The list's ops as the project file writes them, `{"ops":[...]}`: the text a cache of
@@ -292,6 +491,8 @@ mod tests {
                 SoundOp::FadeIn { from: 0, to: 480 },
             ],
             source: None,
+            markers: Vec::new(),
+            found_hits: None,
         };
         let text = edits.key_text();
         assert_eq!(
@@ -315,6 +516,49 @@ mod tests {
         assert_eq!(marked.ops, [SoundOp::Reverse { from: 0, to: 8 }]);
     }
 
+    // What Find hits found: written after the hand's markers, both lists the sound's slice
+    // markers, read past by a build before it. `Older` is 0.1.6's `SoundEdits` as it was
+    // (`git show 45da533:crates/engine/src/project/edits.rs`: no `deny_unknown_fields` on it,
+    // only on `SoundOp`), so this is that reader's own read of the field.
+    #[test]
+    fn found_hits_are_written_after_the_markers_and_read_past_by_an_older_build() {
+        #[derive(Deserialize)]
+        struct Older {
+            #[serde(default)]
+            ops: Vec<SoundOp>,
+            #[serde(default)]
+            markers: Vec<u64>,
+        }
+        let edits = SoundEdits {
+            ops: Vec::new(),
+            source: None,
+            markers: vec![12000],
+            found_hits: Some(FoundHits {
+                sensitivity: 50,
+                frames: vec![6000, 18000],
+            }),
+        };
+        let text = serde_json::to_string(&edits).expect("writes");
+        assert_eq!(
+            text,
+            r#"{"ops":[],"markers":[12000],"found_hits":{"sensitivity":50,"frames":[6000,18000]}}"#
+        );
+        assert_eq!(edits.slice_markers(), [6000, 12000, 18000]);
+        assert!(!edits.nothing_to_write() && edits.is_empty());
+        let older: Older = serde_json::from_str(&text).expect("an older build reads past it");
+        assert_eq!((older.ops.len(), older.markers), (0, vec![12000]));
+        let none = SoundEdits {
+            found_hits: Some(FoundHits {
+                sensitivity: 0,
+                frames: Vec::new(),
+            }),
+            ..SoundEdits::default()
+        };
+        assert!(!none.nothing_to_write(), "the sensitivity alone is kept");
+        assert!(!none.same_document(&SoundEdits::default()));
+        assert_eq!(none, SoundEdits::default(), "and plays as no list");
+    }
+
     // What a list's first op found of the sound: written after the ops, read back; a list
     // from before it reads with none. Two lists of the same ops are one (equal, hashed alike)
     // whatever they found, and the cache's text is the ops alone, as it was. A sound of another
@@ -333,6 +577,8 @@ mod tests {
                 frames: 72_000,
                 rate: 44_100,
             }),
+            markers: Vec::new(),
+            found_hits: None,
         };
         let text = serde_json::to_string(&found).expect("writes");
         assert_eq!(
@@ -363,8 +609,42 @@ mod tests {
             !before.file_changed(48_000, 44_100),
             "a list that kept nothing"
         );
-        let more = found.with(SoundOp::Reverse { from: 0, to: 10 });
+        let more = found.with(SoundOp::Reverse { from: 0, to: 10 }, 72_000);
         assert_eq!((more.ops.len(), more.source), (2, found.source));
+    }
+
+    // Slice markers are no part of a list's identity, so a map keyed by lists keeps the first
+    // key it was given: a lookup with the same ops and other markers finds that entry, its key
+    // still holding the first markers, and an insert keeps the old key with the new value. Why
+    // pinned: nothing may read markers out of a map key (the comment at the type).
+    #[test]
+    fn a_map_keyed_by_lists_keeps_the_first_keys_markers() {
+        use std::collections::{BTreeMap, HashMap};
+        let ops = vec![SoundOp::Reverse { from: 0, to: 10 }];
+        let first = SoundEdits {
+            ops: ops.clone(),
+            source: None,
+            markers: vec![3],
+            found_hits: None,
+        };
+        let later = SoundEdits {
+            ops,
+            source: None,
+            markers: vec![7],
+            found_hits: None,
+        };
+        let mut map = HashMap::new();
+        map.insert(first.clone(), "made");
+        let (key, value) = map.get_key_value(&later).expect("found by its ops");
+        assert_eq!((key.markers.as_slice(), *value), (&[3][..], "made"));
+        let mut tree = BTreeMap::new();
+        tree.insert(first, 1);
+        tree.insert(later, 2);
+        let (key, value) = tree.iter().next().expect("one entry");
+        assert_eq!(
+            (tree.len(), key.markers.as_slice(), *value),
+            (1, &[3][..], 2)
+        );
     }
 
     // The frame maps, by hand: crop [a, b) moves f < a to 0, a <= f < b to f - a and
@@ -397,7 +677,12 @@ mod tests {
 
     #[test]
     fn a_list_out_of_bounds_is_named() {
-        let edits = |ops: Vec<SoundOp>| SoundEdits { ops, source: None };
+        let edits = |ops: Vec<SoundOp>| SoundEdits {
+            ops,
+            source: None,
+            markers: Vec::new(),
+            found_hits: None,
+        };
         assert_eq!(edits(Vec::new()).problem(), None);
         assert_eq!(
             edits(vec![SoundOp::Silence { from: 4, to: 4 }]).problem(),

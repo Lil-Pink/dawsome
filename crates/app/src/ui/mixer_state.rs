@@ -511,25 +511,45 @@ struct Refusal {
     at: Instant,
 }
 
-/// The meters as shown: each side falls from its last peak at [`FALL_DB_PER_SECOND`] and keeps
-/// a peak mark for [`PEAK_HOLD`]; the master's clip light stays on, once lit, until clicked.
-#[derive(Debug, Clone, Default)]
+/// The meters as shown: each side falls from its last peak at its fall rate (the mixer's
+/// [`FALL_DB_PER_SECOND`]) and keeps a peak mark for [`PEAK_HOLD`]; the master's clip light
+/// stays on, once lit, until clicked. One set of ballistics for the mixer's meters and the
+/// Meters window's.
+#[derive(Debug, Clone)]
 pub struct Meters {
     shown: Vec<[f32; 2]>,
     held: Vec<[(f32, Option<Instant>); 2]>,
     /// The master went past 1.0 (0 dB) since the light was last cleared.
     pub clip: bool,
     last: Option<Instant>,
+    fall_db_per_second: f32,
+}
+
+impl Default for Meters {
+    fn default() -> Self {
+        Self::falling(FALL_DB_PER_SECOND)
+    }
 }
 
 impl Meters {
+    /// Meters showing nothing yet, falling `db_per_second` from a peak.
+    pub fn falling(db_per_second: f32) -> Self {
+        Self {
+            shown: Vec::new(),
+            held: Vec::new(),
+            clip: false,
+            last: None,
+            fall_db_per_second: db_per_second,
+        }
+    }
+
     /// Takes in the peaks each insert reached since the last update, by insert ID.
     pub fn update(&mut self, peaks: &[[f32; 2]], now: Instant) {
         let elapsed = self.last.map_or(0.0, |last| {
             now.saturating_duration_since(last).as_secs_f32()
         });
         self.last = Some(now);
-        let fall = 10f32.powf(-FALL_DB_PER_SECOND * elapsed / 20.0);
+        let fall = 10f32.powf(-self.fall_db_per_second * elapsed / 20.0);
         self.shown.resize(peaks.len(), [0.0; 2]);
         self.held.resize(peaks.len(), [(0.0, None); 2]);
         for ((shown, held), peak) in self.shown.iter_mut().zip(&mut self.held).zip(peaks) {
@@ -1210,7 +1230,7 @@ pub fn effect_param_text(
 
 /// `value` with `decimals` places, a typographic minus or a plus, then `unit`. Rounds to zero
 /// as "0.0", never "−0.0".
-fn signed(value: f32, decimals: usize, unit: &str) -> String {
+pub(crate) fn signed(value: f32, decimals: usize, unit: &str) -> String {
     let text = format!("{:.*}", decimals, value.abs());
     let zero = text.chars().all(|c| c == '0' || c == '.');
     let sign = match (zero, value < 0.0) {

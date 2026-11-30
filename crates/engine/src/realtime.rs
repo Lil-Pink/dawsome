@@ -10,8 +10,10 @@
 //! Wait-free single-producer, single-consumer rings connect them: plan updates (UI to audio),
 //! retired updates (audio to UI), controls (UI to audio), previews and their retirement, the
 //! input channels' feeds and their retirement, one-off events (audio to UI), the record tap
-//! (the master's frames while recording) and the MIDI-out messages ([`crate::midi_out`]). The
-//! playhead, the peak meters and the automated values come back through atomics.
+//! (the master's frames while recording), the meter's records (the master measured, 10 ms each,
+//! [`crate::dsp::loudness`]), the spectrum's frames (the master's, while the Meters window
+//! shows them) and the MIDI-out messages ([`crate::midi_out`]). The playhead, the
+//! peak meters and the automated values come back through atomics.
 
 use std::collections::VecDeque;
 use std::mem;
@@ -23,6 +25,7 @@ use rtrb::{Consumer, Producer, PushError, RingBuffer};
 use thiserror::Error;
 
 use crate::dsp::laws::{channel_pan_gains, fader_gain};
+use crate::dsp::loudness::{Measurer, Record, RECORDS_PER_SECOND};
 use crate::input::InputFeeds;
 use crate::midi_out::{self, Course, MidiOutEvent, MidiOutReader, MidiOutState, PEDAL_DOWN};
 use crate::plan::{PlanUpdate, PlayPlan, Playing, ProcessorSlot, CONTROL_GRID};
@@ -68,6 +71,15 @@ const EVENT_RING_CAPACITY: usize = 256;
 
 /// Seconds of master output the record tap holds before frames are dropped (and counted).
 const TAP_SECONDS: usize = 4;
+
+/// Records the meter ring holds: 10 s of the master's, 40 KB. A record made while stopped goes
+/// in only while it is less than half full ([`push_record`]).
+const METER_RING_CAPACITY: usize = 10 * RECORDS_PER_SECOND as usize;
+
+/// The least the spectrum ring holds, in frames: two of the spectrum's 4096-frame windows (half
+/// a second is fewer below 16.384 kHz). Otherwise it holds half a second of the master's
+/// frames, far more than the UI's ticks, 33 ms apart, take from it each time.
+const SPECTRUM_LEAST_FRAMES: usize = 8192;
 
 /// Song-mode frames are cut where the count-in clicks of a beat start; each lasts this many
 /// frames, as the metronome's do.
@@ -347,6 +359,10 @@ pub fn link(update: PlanUpdate, tempo: MilliBpm) -> (RealtimeLink, Player) {
     let (events_in, events_out) = RingBuffer::new(EVENT_RING_CAPACITY);
     let tap_capacity = TAP_SECONDS * 2 * usize::try_from(plan.sample_rate).unwrap_or(48_000);
     let (tap_in, tap_out) = RingBuffer::new(tap_capacity);
+    let (records_in, records_out) = RingBuffer::new(METER_RING_CAPACITY);
+    let half_second = usize::try_from(plan.sample_rate / 2).unwrap_or(SPECTRUM_LEAST_FRAMES);
+    let (spectrum_in, spectrum_out) = RingBuffer::new(2 * half_second.max(SPECTRUM_LEAST_FRAMES));
+    let measurer = Measurer::new(plan.sample_rate);
     let shared = Arc::new(Shared::new());
     let inbox = MidiInbox::new();
     let (midi, midi_reader) = midi_out::ring();
@@ -363,6 +379,8 @@ pub fn link(update: PlanUpdate, tempo: MilliBpm) -> (RealtimeLink, Player) {
             frames: tap_out,
             shared: Arc::clone(&shared),
         }),
+        records: records_out,
+        spectrum: spectrum_out,
         shared: Arc::clone(&shared),
         waiting: VecDeque::new(),
         freed: Vec::new(),
@@ -384,6 +402,13 @@ pub fn link(update: PlanUpdate, tempo: MilliBpm) -> (RealtimeLink, Player) {
         retire_inputs: input_retire_in,
         events: events_in,
         tap: tap_in,
+        records: records_in,
+        measurer,
+        metering: false,
+        metered_playing: false,
+        meter_cut: false,
+        spectrum: spectrum_in,
+        spectrum_on: false,
         shared,
         runtime,
         inbox,
@@ -428,6 +453,10 @@ struct Shared {
     counting_in: AtomicBool,
     /// Master frames the record tap had no room for.
     tap_dropped: AtomicU64,
+    /// Meter records the meter ring had no room for.
+    meter_dropped: AtomicU64,
+    /// Master frames the spectrum ring had no room for.
+    spectrum_dropped: AtomicU64,
     /// Live-note events dropped because the event ring was full: notes a recording lost.
     live_events_dropped: AtomicU64,
 }
@@ -452,6 +481,8 @@ impl Shared {
             recording_from: AtomicU64::new(NOT_RECORDING),
             counting_in: AtomicBool::new(false),
             tap_dropped: AtomicU64::new(0),
+            meter_dropped: AtomicU64::new(0),
+            spectrum_dropped: AtomicU64::new(0),
             live_events_dropped: AtomicU64::new(0),
         }
     }
@@ -542,6 +573,9 @@ pub struct RealtimeLink {
     events: Consumer<EngineEvent>,
     /// Until taken.
     tap: Option<RecordTap>,
+    records: Consumer<Record>,
+    /// The master's frames for the spectrum, interleaved stereo.
+    spectrum: Consumer<f32>,
     shared: Arc<Shared>,
     /// Updates that did not fit in the plan ring yet, oldest first.
     waiting: VecDeque<Box<PlanUpdate>>,
@@ -691,6 +725,42 @@ impl RealtimeLink {
         self.midi_out.take()
     }
 
+    /// Moves the meter's records waiting on its ring into `out`, oldest first, and returns how
+    /// many: the master's output measured 10 ms a record while the player measures
+    /// ([`Control::Meter`]), stopped and playing, each saying which.
+    pub fn read_meter_records(&mut self, out: &mut Vec<Record>) -> usize {
+        let before = out.len();
+        out.extend(std::iter::from_fn(|| self.records.pop().ok()));
+        out.len() - before
+    }
+
+    /// Meter records the player dropped so far because the ring had no room for them
+    /// ([`push_record`]).
+    pub fn meter_dropped(&self) -> u64 {
+        self.shared.meter_dropped.load(Ordering::Relaxed)
+    }
+
+    /// Hands each frame waiting on the spectrum ring to `frame`, oldest first, and returns how
+    /// many: the master's output while the player feeds the spectrum ([`Control::Spectrum`]),
+    /// stopped and playing. Whole frames only, as [`RecordTap::read_into`] reads them.
+    pub fn read_spectrum(&mut self, mut frame: impl FnMut([f32; 2])) -> usize {
+        let waiting = self.spectrum.slots() / 2;
+        let mut read = 0;
+        while read < waiting {
+            let (Ok(left), Ok(right)) = (self.spectrum.pop(), self.spectrum.pop()) else {
+                break;
+            };
+            frame([left, right]);
+            read += 1;
+        }
+        read
+    }
+
+    /// Master frames the player dropped so far because the spectrum ring had no room for them.
+    pub fn spectrum_dropped(&self) -> u64 {
+        self.shared.spectrum_dropped.load(Ordering::Relaxed)
+    }
+
     /// Gives the record tap back, for the next recording.
     pub fn return_record_tap(&mut self, tap: RecordTap) {
         self.tap = Some(tap);
@@ -817,6 +887,16 @@ pub struct Player {
     retire_inputs: Producer<Box<InputFeeds>>,
     events: Producer<EngineEvent>,
     tap: Producer<f32>,
+    /// The meter: its ring, the measurer, whether it measures, whether the frames it measured
+    /// last were played, and whether the next ones start a new run (after a jump).
+    records: Producer<Record>,
+    measurer: Measurer,
+    metering: bool,
+    metered_playing: bool,
+    meter_cut: bool,
+    /// The spectrum's ring and whether the master's frames go onto it.
+    spectrum: Producer<f32>,
+    spectrum_on: bool,
     shared: Arc<Shared>,
     /// Boxed: its voice pools and tables are tens of kilobytes, and a player is moved by value
     /// (out of `link`, into the thread that runs it), each move a copy on the stack.
@@ -1049,6 +1129,39 @@ struct Recording {
     tap_master: bool,
 }
 
+/// Puts `record` on the meter ring: a played one while there is a slot, one made while stopped
+/// only while the ring is less than half full; what is not put on is counted. Why the half:
+/// the UI drains on its ticks, which stop once nothing moves, so a ring left full while stopped
+/// would drop the first records of the next Play and the integrated loudness would lose its
+/// start; this way the next Play always finds 5 s of room.
+fn push_record(records: &mut Producer<Record>, shared: &Shared, record: Record) {
+    let room = records.slots();
+    let fits = if record.playing {
+        room > 0
+    } else {
+        room > METER_RING_CAPACITY / 2
+    };
+    if !fits || records.push(record).is_err() {
+        shared.meter_dropped.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Puts `frames` on `ring` value by value (interleaved stereo), as many whole frames as it has
+/// room for; the frames after them are counted in `dropped`. Never half a frame: a reader takes
+/// whole frames, and one value too many would swap the sides of every frame after it.
+fn push_frames(ring: &mut Producer<f32>, frames: &[[f32; 2]], dropped: &AtomicU64) {
+    let kept = frames.len().min(ring.slots() / 2);
+    for frame in &frames[..kept] {
+        // Room for both values was checked above.
+        let _ = ring.push(frame[0]);
+        let _ = ring.push(frame[1]);
+    }
+    let lost = (frames.len() - kept) as u64;
+    if lost > 0 {
+        dropped.fetch_add(lost, Ordering::Release);
+    }
+}
+
 /// Puts `event` on the event ring, dropping and counting it when the ring is full.
 fn post(events: &mut Producer<EngineEvent>, shared: &Shared, event: EngineEvent) {
     if events.push(event).is_err() {
@@ -1154,6 +1267,7 @@ impl Player {
             self.runtime.skip_inputs(out.len());
         }
         self.runtime.idle(&context);
+        self.measure(out, false);
     }
 
     /// Renders up to the count-in's end into `out` (stopped, the clicks added after the master)
@@ -1246,7 +1360,8 @@ impl Player {
         if self.recording.is_some_and(|recording| recording.tap_master) {
             self.tap_frames(piece);
         }
-        // After the tap: the metronome is heard, never recorded.
+        self.measure(piece, true);
+        // After the tap and the meter: the metronome is heard, never recorded or measured.
         if self.metronome {
             self.add_clicks(piece, position);
         }
@@ -1367,22 +1482,40 @@ impl Player {
         }
     }
 
+    /// Measures `master`, the master's output of the piece just rendered (before any click),
+    /// while the meter is on: `playing`, the transport played it. The run ends, its partial
+    /// record handed on as its last, where the transport starts or stops playing and after
+    /// every jump. Why: a Play then measures on a grid of its own from its first frame, so a
+    /// song played twice from one place gives the same records, and no record mixes frames
+    /// played and not. While the spectrum is on, the same frames go onto its ring.
+    fn measure(&mut self, master: &[[f32; 2]], playing: bool) {
+        if self.spectrum_on {
+            push_frames(&mut self.spectrum, master, &self.shared.spectrum_dropped);
+        }
+        if !self.metering {
+            return;
+        }
+        let Self {
+            measurer,
+            records,
+            shared,
+            metered_playing,
+            meter_cut,
+            ..
+        } = self;
+        let mut push = |record| push_record(records, shared, record);
+        if *meter_cut || *metered_playing != playing {
+            measurer.finish(&mut push);
+            *meter_cut = false;
+            *metered_playing = playing;
+        }
+        measurer.process(master, playing, &mut push);
+    }
+
     /// Copies `master`, the master's output of the piece just rendered, into the record tap;
     /// frames it has no room for are counted.
     fn tap_frames(&mut self, master: &[[f32; 2]]) {
-        let room = self.tap.slots() / 2;
-        let kept = master.len().min(room);
-        for frame in &master[..kept] {
-            // Room for both values was checked above.
-            let _ = self.tap.push(frame[0]);
-            let _ = self.tap.push(frame[1]);
-        }
-        let dropped = (master.len() - kept) as u64;
-        if dropped > 0 {
-            self.shared
-                .tap_dropped
-                .fetch_add(dropped, Ordering::Release);
-        }
+        push_frames(&mut self.tap, master, &self.shared.tap_dropped);
     }
 
     /// Applies every waiting control, in the order sent. [`process`](Self::process) calls
@@ -1408,6 +1541,15 @@ impl Player {
                         self.last_click = None;
                     }
                 }
+                // Switched on, a run starts afresh; off, the record being filled is dropped.
+                Control::Meter(on) if on != self.metering => {
+                    self.metering = on;
+                    self.measurer.restart();
+                    self.metered_playing = self.transport.playing();
+                    self.meter_cut = false;
+                }
+                Control::Meter(_) => {}
+                Control::Spectrum(on) => self.spectrum_on = on,
                 Control::LiveNoteOn { key, velocity } => {
                     self.live_note_on(Input::CONTROLS, None, key, velocity, true);
                 }
@@ -1911,7 +2053,8 @@ impl Player {
 
     /// After the playhead jumped on output frame `at`: silence what rings (but for the keys
     /// still held), end the notes sent to MIDI outs there, settle ramps, start automation
-    /// afresh, and while stopped get every streamed clip ready at the play-from position.
+    /// afresh, end the meter's run, and while stopped get every streamed clip ready at the
+    /// play-from position.
     fn jumped(&mut self, at: u64) {
         self.runtime.silence();
         self.midi.jump(&mut self.plan, at);
@@ -1920,6 +2063,7 @@ impl Player {
         self.plan.mixer.settle();
         self.runtime.release_automation(&self.plan);
         self.control_due = true;
+        self.meter_cut = true;
         if !self.transport.playing() {
             self.runtime.prepare_sources(
                 &self.plan,

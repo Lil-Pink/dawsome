@@ -715,6 +715,7 @@ impl Desk<'_> {
                         meter,
                         state.meters.level(id)[side],
                         state.meters.peak_mark(id)[side],
+                        |level| mixer_layout::meter_height(level, meter.height),
                     );
                 }
                 if id.is_master() {
@@ -982,16 +983,20 @@ fn draw_add_tile(frame: &mut Frame, tile: Rectangle, view: Rectangle) {
 }
 
 /// A meter column filled from the bottom to `level`: green to −6 dB, yellow to 0 dB, red above,
-/// with a one-pixel mark at `mark`.
-fn draw_meter(frame: &mut Frame, meter: Rectangle, level: f32, mark: f32) {
+/// with a one-pixel mark at `mark`; `height` gives how high a level (linear) fills it, by its
+/// scale (the mixer's −60..+6 dB, the Meters window's −60..0 dBFS).
+pub(crate) fn draw_meter(
+    frame: &mut Frame,
+    meter: Rectangle,
+    level: f32,
+    mark: f32,
+    height_of: impl Fn(f32) -> f32,
+) {
     let bottom = meter.y + meter.height;
     // The meter's whole column, which may be cut by the strips' area at the top.
     let span = meter.height;
-    let height = mixer_layout::meter_height(level, span);
-    let (minus_6_db, zero_db) = (
-        mixer_layout::meter_height(MINUS_6_DB, span),
-        mixer_layout::meter_height(1.0, span),
-    );
+    let height = height_of(level);
+    let (minus_6_db, zero_db) = (height_of(MINUS_6_DB), height_of(1.0));
     let bands = [
         (0.0, minus_6_db, style::METER_GREEN),
         (minus_6_db, zero_db, style::METER_YELLOW),
@@ -1007,7 +1012,7 @@ fn draw_meter(frame: &mut Frame, meter: Rectangle, level: f32, mark: f32) {
             );
         }
     }
-    let mark_height = mixer_layout::meter_height(mark, span);
+    let mark_height = height_of(mark);
     if mark_height > 0.0 {
         let color = bands
             .iter()

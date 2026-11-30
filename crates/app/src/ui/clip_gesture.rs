@@ -9,7 +9,7 @@ use std::fmt;
 use dawsome_engine::edit::Edit;
 use dawsome_engine::project::{
     Clip, ClipId, ClipItem, ClipStretch, LoopRange, PatternId, Project, StretchMode, TrackId,
-    MAX_AUDIO_CLIPS, STRETCH_PITCH_RANGE,
+    STRETCH_PITCH_RANGE,
 };
 use dawsome_engine::time::{self, MeterMap, MeterUnit, Ticks};
 use dawsome_engine::warp::{self, ClipWarp};
@@ -429,22 +429,6 @@ pub fn duplicated(project: &Project, ids: &BTreeSet<ClipId>) -> Option<(Edit, BT
     Some((edit, copies))
 }
 
-/// Why a split changed nothing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SplitRefused {
-    /// The song would hold more than [`MAX_AUDIO_CLIPS`] audio clips.
-    TooManyAudioClips,
-}
-
-/// The edit Split commits on the clips `ids` at song tick `tick`, and the IDs of the parts it
-/// adds. Each clip `tick` falls strictly inside is cut there: the left part keeps its start and
-/// ends at `tick`; the right part is a new clip from `tick` to the old end that plays on from
-/// where the left stops, its audio frame offset moved by s(tick) − s(start) (stretched frames on
-/// a stretched clip), a pattern's or an automation's offset by the ticks. Why the offset is not
-/// reduced by the pattern's length: the right part then plays what the whole clip did after
-/// `tick` even once the pattern is made longer or shorter. One transaction, so one undo step: the
-/// lefts resized, then the rights placed from `next_clip_id` in the order of the cut clips' IDs.
-/// `Ok(None)` when `tick` falls inside none of them.
 /// Why Crossfade did nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CrossfadeRefused {
@@ -457,6 +441,20 @@ pub enum CrossfadeRefused {
     /// The later ends before the earlier does: the earlier's fade out, which counts back from
     /// its own end, would miss the overlap.
     Contained,
+}
+
+impl CrossfadeRefused {
+    /// What the toolbar's notice and the audio clip menu's hint say of it.
+    pub fn words(self) -> &'static str {
+        match self {
+            CrossfadeRefused::NotTwoAudioClips => "Crossfade needs two audio clips selected",
+            CrossfadeRefused::OtherTracks => "Crossfade needs the two clips on one track",
+            CrossfadeRefused::NoOverlap => "Crossfade needs the two clips to overlap",
+            CrossfadeRefused::Contained => {
+                "Crossfade needs the later clip to end after the earlier one"
+            }
+        }
+    }
 }
 
 /// Crossfade on the clips `ids`: exactly two audio clips on one track that overlap. The earlier
@@ -535,104 +533,6 @@ pub fn crossfade(
             fade_out: later_out,
         },
     ])))
-}
-
-pub fn split(
-    project: &Project,
-    ids: &BTreeSet<ClipId>,
-    tick: Ticks,
-) -> Result<Option<(Edit, BTreeSet<ClipId>)>, SplitRefused> {
-    let sample =
-        |at: Ticks| time::tick_to_sample(at, project.sample_rate, project.tempo, project.ppq);
-    let mut edits = Vec::new();
-    let mut rights = Vec::new();
-    let mut marked = Vec::new();
-    for &id in ids {
-        let Some(clip) = project.playlist.clips.get(&id) else {
-            continue;
-        };
-        if !(clip.start < tick && tick < clip.end()) {
-            continue;
-        }
-        let mut right = Clip {
-            start: tick,
-            length: Ticks(clip.end().0 - tick.0),
-            ..clip.clone()
-        };
-        match &mut right.item {
-            ClipItem::Audio {
-                frame_offset,
-                fade_in,
-                ..
-            } => {
-                let moved = sample(tick)
-                    .zip(sample(clip.start))
-                    .and_then(|(at, start)| at.checked_sub(start))
-                    .and_then(|moved| frame_offset.checked_add(moved));
-                let Some(moved) = moved else {
-                    continue;
-                };
-                *frame_offset = moved;
-                // The fade in stays on the left part's start, the fade out on the right part's
-                // end: the cut itself is no fade.
-                *fade_in = 0;
-            }
-            ClipItem::Pattern { .. } | ClipItem::Automation { .. } => {
-                right.offset = Ticks(clip.offset.0.saturating_add(tick.0 - clip.start.0));
-            }
-        }
-        edits.push(Edit::ResizeClip {
-            id,
-            length: Ticks(tick.0 - clip.start.0),
-        });
-        if let ClipItem::Audio {
-            fade_in, fade_out, ..
-        } = clip.item
-        {
-            // The stored fade in stays whole, even past the left part's end (the render's
-            // min(1, k / N) holds it), so an undo and the generator's rule agree.
-            if fade_out > 0 {
-                edits.push(Edit::RestoreClipFades {
-                    clip: id,
-                    fade_in,
-                    fade_out: 0,
-                });
-            }
-        }
-        rights.push(right);
-        // Markers describe the whole sound's map and a clip is a window on it, so the right
-        // part plays through the very list the clip had.
-        marked.push(project.playlist.warps.get(&id).cloned());
-    }
-    if rights.is_empty() {
-        return Ok(None);
-    }
-    let audio = |clips: &mut dyn Iterator<Item = &Clip>| {
-        clips.filter(|clip| clip.audio_channel().is_some()).count()
-    };
-    let held = audio(&mut project.playlist.clips.values());
-    if held + audio(&mut rights.iter()) > MAX_AUDIO_CLIPS {
-        return Err(SplitRefused::TooManyAudioClips);
-    }
-    let first = project.playlist.next_clip_id;
-    // IDs past u32's end are left out here; the placing edit refuses them.
-    let new: BTreeSet<ClipId> = (0..rights.len())
-        .filter_map(|k| first.0.checked_add(u32::try_from(k).ok()?))
-        .map(ClipId)
-        .collect();
-    edits.push(Edit::PlaceClips {
-        first,
-        clips: rights,
-    });
-    let warps = new
-        .iter()
-        .zip(marked)
-        .filter_map(|(&clip, warp)| Some((clip, warp?)));
-    edits.extend(warps.map(|(clip, warp)| Edit::SetClipWarp {
-        clip,
-        warp: Some(warp),
-    }));
-    Ok(Some((Edit::Transaction(edits), new)))
 }
 
 /// The ticks a slip's drag of `dragged` moves the audio of a clip starting at `start`, snapped
@@ -739,6 +639,9 @@ pub fn moved_loop_edge(
 #[cfg(test)]
 mod tests {
     use super::*;
+    // Split moved into the engine; these tests hold Ctrl+E's edits to what they were.
+    use dawsome_engine::edit::split::{at as split, SplitRefused};
+    use dawsome_engine::project::MAX_AUDIO_CLIPS;
 
     const P4_TWO_CLIPS: &str = include_str!("../../../../tests/fixtures/p4_two_clips.json");
     const P4_MESSY: &str = include_str!("../../../../tests/fixtures/p4_messy.json");

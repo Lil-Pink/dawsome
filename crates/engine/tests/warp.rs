@@ -172,16 +172,22 @@ fn p39_a_warped_project_is_version_13_and_a_broken_one_is_refused() {
     let by_12 = documents["refused_by_12"].as_str().expect("refused_by_12");
     assert!(by_12.starts_with("format_version 13 is not supported"));
     assert!(by_12.ends_with("11 and 12)"), "{by_12}");
+    // gen_p39's "refused_14" is what this build said of version 14 while 13 was its newest: a
+    // version-13 build's refusal of the keyed slices' files (gen_p43 holds the rest).
+    let by_13 = documents["refused_14"].as_str().expect("refused_14");
+    assert!(by_13.starts_with("format_version 14 is not supported"));
+    assert!(by_13.ends_with("11, 12 and 13)"), "{by_13}");
     let warped = text("p39_warp3.json");
-    let newer = warped.replacen(r#""format_version":13"#, r#""format_version":14"#, 1);
+    let newer = warped.replacen(r#""format_version":13"#, r#""format_version":15"#, 1);
     let error = Project::load_json(&newer).expect_err("refused");
     assert!(
-        matches!(error, LoadError::UnsupportedVersion(14)),
+        matches!(error, LoadError::UnsupportedVersion(15)),
         "{error}"
     );
     assert_eq!(
         error.to_string(),
-        documents["refused_14"].as_str().expect("refused_14")
+        "format_version 15 is not supported (this build reads versions 1, 2, 4, 5, 6, 7, 8, 9, \
+         10, 11, 12, 13 and 14)"
     );
     for (name, broken) in documents["broken"].as_object().expect("broken") {
         let file = broken.as_str().expect("a document");

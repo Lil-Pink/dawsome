@@ -17,7 +17,7 @@ use dawsome_engine::project::{
 };
 use dawsome_engine::realtime::EngineEvent;
 use dawsome_engine::source::ClipSource;
-use dawsome_engine::time::Ticks;
+use dawsome_engine::time::{MilliBpm, Ticks};
 use dawsome_host_clap::catalogue::Offered;
 use dawsome_media::decode::probe;
 use dawsome_media::{load_channel_sample, Peaks, SampleNotice};
@@ -32,7 +32,7 @@ use crate::sets::Found;
 use crate::ui::browser::{self, BrowserMessage, Nav, Pick};
 use crate::ui::browser_model::{self, Browser, Entry, Folders, RowKind};
 use crate::ui::clip_gesture::{self, StretchRefused};
-use crate::ui::clips::{self, FileLook, FileLooks};
+use crate::ui::clips::{self, FileLook, FileLooks, Marks};
 use crate::ui::library::{Item, Library};
 use crate::ui::panels::Panel;
 use crate::ui::playlist::ClipProperties;
@@ -324,6 +324,12 @@ pub(super) struct Looks {
     pub stretching: BTreeSet<ClipId>,
     /// The files the loaders finished, taken on the media timer.
     done: (mpsc::Sender<LoadedLook>, mpsc::Receiver<LoadedLook>),
+    /// The tempo the properties strip's ÷2, ×2 or typed tempo gave a clip's sound in place of
+    /// the one read, for this session: not saved (no file format holds it), and let go of with
+    /// the document's looks.
+    pub tempo: BTreeMap<ClipId, MilliBpm>,
+    /// The strip's tempo field while it is typed in.
+    pub tempo_typed: Option<String>,
 }
 
 impl Default for Looks {
@@ -334,6 +340,8 @@ impl Default for Looks {
             names: BTreeMap::new(),
             stretching: BTreeSet::new(),
             done: mpsc::channel(),
+            tempo: BTreeMap::new(),
+            tempo_typed: None,
         }
     }
 }
@@ -852,6 +860,23 @@ impl App {
         held
     }
 
+    /// Opens the settings strip of audio clip `clip`, selected alone, as a double-click on it
+    /// does: `--clip-properties`, for screenshots of the strip. Whether it is an audio clip.
+    pub fn open_clip_properties(&mut self, clip: dawsome_engine::project::ClipId) -> bool {
+        let audio = self
+            .session
+            .project()
+            .playlist
+            .clips
+            .get(&clip)
+            .is_some_and(|held| held.audio_channel().is_some());
+        if audio {
+            self.arranger.selection = std::collections::BTreeSet::from([clip]);
+            self.arranger.properties = Some(clip);
+        }
+        audio
+    }
+
     /// Opens the playlist's curve menu on `automation`'s first tension handle in view, as a
     /// right press there does: `--curve-menu`, for a screenshot of the menu. Whether it opened.
     pub fn open_curve_menu(&mut self, automation: dawsome_engine::project::AutomationId) -> bool {
@@ -1185,10 +1210,9 @@ impl App {
                     // The peaks at once; the onsets on a worker, as a loaded file's are made, so
                     // ten minutes of sound costs the window no frame (their marks follow).
                     self.set_look(&path, &edits, FileLook::Ready(peaks.clone(), None));
-                    let find = move || {
-                        let onsets = dawsome_media::onsets::of_samples(&samples, sides);
-                        FileLook::Ready(peaks, Some(onsets))
-                    };
+                    let rate = self.session.project().sample_rate;
+                    let find =
+                        move || FileLook::Ready(peaks, Some(Marks::of(&samples, sides, rate)));
                     self.look_on_worker(path, edits, find);
                 }
                 None => {
@@ -1371,7 +1395,7 @@ impl App {
     }
 
     /// Commits a stretch, or says why it cannot be made.
-    fn commit_stretch(&mut self, stretch: Result<Option<Edit>, StretchRefused>) {
+    pub(super) fn commit_stretch(&mut self, stretch: Result<Option<Edit>, StretchRefused>) {
         match stretch {
             Ok(Some(edit)) => self.commit(edit),
             Ok(None) => {}
@@ -1542,15 +1566,20 @@ fn sample_path(file: &Path, base: Option<&Path>) -> PathBuf {
 fn look_of(dir: &Path, path: &Path, rate: u32, edits: &SoundEdits) -> FileLook {
     let loaded = load_channel_sample(dir, path, rate);
     match loaded.file_rate {
-        Some(_) if edits.is_empty() => looked(&loaded.buffer),
-        Some(_) => looked(&dawsome_engine::dsp::edits::apply(&loaded.buffer, edits)),
+        Some(_) if edits.is_empty() => looked(&loaded.buffer, rate),
+        Some(_) => looked(
+            &dawsome_engine::dsp::edits::apply(&loaded.buffer, edits),
+            rate,
+        ),
         None => FileLook::Missing,
     }
 }
 
-/// The look of a sound that reads: its peaks and its onsets, both of the same frames.
-fn looked(sound: &dawsome_engine::dsp::sampler::SampleBuffer) -> FileLook {
-    FileLook::Ready(Peaks::of(sound), Some(dawsome_media::onsets::of(sound)))
+/// The look of a sound that reads at the project's `rate`: its peaks and its marks (onsets and
+/// tempo), all of the same frames.
+fn looked(sound: &dawsome_engine::dsp::sampler::SampleBuffer, rate: u32) -> FileLook {
+    let marks = Marks::of(sound.samples(), sound.channels(), rate);
+    FileLook::Ready(Peaks::of(sound), Some(marks))
 }
 
 /// The desktop's folder picker, for "+ Add folder…".

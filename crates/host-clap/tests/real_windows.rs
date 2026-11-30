@@ -320,7 +320,11 @@ fn held_to_its_interface(
 #[ignore = "opens a plugin's window: scripts/ui-check.sh runs it in a graphical session"]
 fn surge_xt_holds_our_window_to_its_interface() {
     let Some(dir) = test_plugins::fetched("surge/linux-x86_64", "Surge XT.clap") else {
-        println!("skipped: surge/linux-x86_64 is not fetched (scripts/fetch-surge.sh)");
+        test_plugins::skipped(
+            "surge_xt_holds_our_window_to_its_interface",
+            "surge/linux-x86_64",
+            "Surge XT is not fetched (scripts/fetch-surge.sh)",
+        );
         return;
     };
     if !in_temp_home("surge_xt_holds_our_window_to_its_interface") {
@@ -410,7 +414,11 @@ fn keys(notices: &[HostNotice]) -> Vec<&NoticeKind> {
 #[ignore = "opens a plugin's window: scripts/ui-check.sh runs it in a graphical session"]
 fn surge_xt_hears_its_keys_itself_and_ours_only_reach_our_window() {
     let Some(dir) = test_plugins::fetched("surge/linux-x86_64", "Surge XT.clap") else {
-        println!("skipped: surge/linux-x86_64 is not fetched (scripts/fetch-surge.sh)");
+        test_plugins::skipped(
+            "surge_xt_hears_its_keys_itself_and_ours_only_reach_our_window",
+            "surge/linux-x86_64",
+            "Surge XT is not fetched (scripts/fetch-surge.sh)",
+        );
         return;
     };
     if !in_temp_home("surge_xt_hears_its_keys_itself_and_ours_only_reach_our_window") {
@@ -502,7 +510,11 @@ fn surge_xt_keys_reach_us_while_its_window_has_the_focus() {
     const CTRL: u8 = 29 + 8;
     const A: u8 = 30 + 8;
     let Some(dir) = test_plugins::fetched("surge/linux-x86_64", "Surge XT.clap") else {
-        println!("skipped: surge/linux-x86_64 is not fetched (scripts/fetch-surge.sh)");
+        test_plugins::skipped(
+            "surge_xt_keys_reach_us_while_its_window_has_the_focus",
+            "surge/linux-x86_64",
+            "Surge XT is not fetched (scripts/fetch-surge.sh)",
+        );
         return;
     };
     if std::env::var_os(CHILD).is_none() {
@@ -515,7 +527,11 @@ fn surge_xt_keys_reach_us_while_its_window_has_the_focus() {
                 let display = nested.display.as_str();
                 in_temp_home_with(TEST, &[("DISPLAY", display), (NESTED, display)]);
             }
-            Err(why) => println!("skipped: {why}; keys are typed on a nested X server only"),
+            Err(why) => test_plugins::skipped(
+                TEST,
+                "nested-x",
+                &format!("{why}; keys are typed on a nested X server only"),
+            ),
         }
         return;
     }

@@ -10,7 +10,9 @@ mod links;
 mod mixer;
 mod patterns;
 mod playlist;
+pub mod slices;
 pub mod sound_edits;
+pub mod split;
 pub mod takes;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -27,8 +29,8 @@ use crate::project::{
     check_signature_changes, Automation, AutomationId, AutomationPoint, AutomationTarget, Channel,
     ChannelId, ChannelKind, Clip, ClipId, ClipItem, ClipStretch, Controller, Curve, EffectId,
     InputSource, InsertId, LoopRange, MidiOut, Note, Pattern, PatternId, PatternKind,
-    ProcessorOwner, ProcessorRef, Project, Sound, SoundEdits, SoundSource, StretchMode, Track,
-    TrackId, ValidationError, DEFAULT_KEY, MAX_KEY, MAX_SONG_BARS, MAX_VOLUME, PAN_RANGE,
+    ProcessorOwner, ProcessorRef, Project, SliceMode, Sound, SoundEdits, SoundSource, StretchMode,
+    Track, TrackId, ValidationError, DEFAULT_KEY, MAX_KEY, MAX_SONG_BARS, MAX_VOLUME, PAN_RANGE,
     TEMPO_RANGE,
 };
 use crate::time::{self, MeterMap, MeterUnit, MilliBpm, SignatureChange, Ticks, TimeSignature};
@@ -833,6 +835,26 @@ pub enum EditError {
     NoSoundFile(u32),
     #[error("the edit would leave channel {0}'s sound without a frame")]
     NoFramesLeft(u32),
+    #[error("a slice marker goes strictly inside the sound: frame {frame} is not after channel {channel}'s first frame and before its end at frame {frames}")]
+    MarkerOutOfRange {
+        channel: u32,
+        frame: u64,
+        frames: u64,
+    },
+    #[error("channel {channel}'s sound already has a slice marker at frame {frame}")]
+    MarkerExists { channel: u32, frame: u64 },
+    #[error("channel {channel}'s sound has no slice marker at frame {frame}")]
+    NoMarker { channel: u32, frame: u64 },
+    #[error("channel {channel}'s sound already holds the most slice markers it can, 256")]
+    TooManyMarkers { channel: u32 },
+    #[error("Slice to keys needs slice markers; this sound has none")]
+    NoSliceMarkers(u32),
+    #[error("Slice to keys takes 64 slices; this sound has {0}")]
+    TooManySlices(usize),
+    #[error("the sound's slices reach past the last tick a song can hold")]
+    SlicesPastTheEnd,
+    #[error("Find hits takes a sensitivity from 0 to 100, not {0}")]
+    SensitivityOutOfRange(u8),
     #[error("channel {0} takes no notes of a MIDI device: an audio channel plays its clips, an input channel without a MIDI out its input")]
     PlaysNoNotes(u32),
     #[error(
@@ -1358,10 +1380,26 @@ fn apply_one(project: &mut Project, edit: Edit) -> Result<Applied, EditError> {
 /// notes, a transaction whose edits cancel).
 ///
 /// The reverse holds for every edit but a step switched on, whose inverse is the same toggle
-/// although the step changed; so an edit that toggles a step, alone or in a transaction, never
-/// counts as unchanged.
+/// although the step changed, and an edit list's slice markers moved, which `==` does not see
+/// (lists compare by what plays: [`SoundEdits`]); so an edit that toggles a step or gives a list
+/// other markers, alone or in a transaction, never counts as unchanged.
 pub fn changed_nothing(edit: &Edit, inverse: &Edit) -> bool {
-    edit == inverse && !toggles_a_step(edit)
+    edit == inverse && !toggles_a_step(edit) && !marks_otherwise(edit, inverse)
+}
+
+/// Whether `edit` and `inverse`, equal as edits, give an edit list other slice markers (or what
+/// its first op found): side by side, as `==` compares them.
+fn marks_otherwise(edit: &Edit, inverse: &Edit) -> bool {
+    match (edit, inverse) {
+        (Edit::SetChannelEdits { edits, .. }, Edit::SetChannelEdits { edits: other, .. }) => {
+            !edits.same_document(other)
+        }
+        (Edit::Transaction(edits), Edit::Transaction(others)) => edits
+            .iter()
+            .zip(others)
+            .any(|(edit, other)| marks_otherwise(edit, other)),
+        _ => false,
+    }
 }
 
 fn toggles_a_step(edit: &Edit) -> bool {
@@ -1865,13 +1903,29 @@ fn set_channel_sample(
     if channel.kind != ChannelKind::Sampler {
         return Err(EditError::NotASampler(id.0));
     }
-    if !channel.edits.is_empty() && channel.sample != path {
-        // The edits go first, so the transaction's inverse gives the old file back before them.
-        let edits = Edit::SetChannelEdits {
-            channel: id,
-            edits: SoundEdits::default(),
-        };
-        return transaction(project, vec![edits, Edit::SetChannelSample { id, path }]);
+    let keyed = channel.sound.slices.is_on();
+    if (keyed || !channel.edits.nothing_to_write()) && channel.sample != path {
+        // The edits (the slice markers among them) go with the old file, and so do the keyed
+        // slices, which would play its markers' slices of the new one: both first, so the
+        // transaction's inverse gives the old file back before them. The cut stays as it was.
+        let mut steps = Vec::with_capacity(3);
+        if !channel.edits.nothing_to_write() {
+            steps.push(Edit::SetChannelEdits {
+                channel: id,
+                edits: SoundEdits::default(),
+            });
+        }
+        if keyed {
+            steps.push(Edit::SetChannelSound {
+                channel: id,
+                sound: Sound {
+                    slices: SliceMode::Off,
+                    ..channel.sound
+                },
+            });
+        }
+        steps.push(Edit::SetChannelSample { id, path });
+        return transaction(project, steps);
     }
     let old = mem::replace(&mut channel.sample, path);
     Ok(Applied::channel(

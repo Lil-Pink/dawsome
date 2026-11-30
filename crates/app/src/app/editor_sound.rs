@@ -13,7 +13,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use dawsome_engine::dsp::edits::{apply_in_place, zero_crossing_in};
+use dawsome_engine::dsp::edits::{apply_in_place, rising_zero_crossing_in, zero_crossing_in};
 use dawsome_engine::dsp::sampler::SampleBuffer;
 use dawsome_engine::project::{SoundEdits, SoundOp};
 use dawsome_media::{load_channel_sample, Peaks};
@@ -136,6 +136,12 @@ impl EditorSound {
         zero_crossing_in(&self.samples, usize::from(self.sides), frame, reach)
     }
 
+    /// Where a slice marker at `frame` snaps: the nearest rising zero crossing of the sides
+    /// summed within `reach` frames ([`rising_zero_crossing_in`]), else `frame`.
+    pub fn snap_marker(&self, frame: u64, reach: u64) -> u64 {
+        rising_zero_crossing_in(&self.samples, usize::from(self.sides), frame, reach)
+    }
+
     /// The bytes it holds: its frames (as allocated) and its peaks.
     #[cfg(test)]
     pub fn held_bytes(&self) -> usize {
@@ -228,6 +234,8 @@ mod tests {
                 let list = SoundEdits {
                     ops: ops[..=count].to_vec(),
                     source: None,
+                    markers: Vec::new(),
+                    found_hits: None,
                 };
                 let whole = apply(&sound(file), &list);
                 assert_eq!(held.samples(), whole.samples(), "{file} after {op:?}");
@@ -249,11 +257,13 @@ mod tests {
         let one = SoundEdits {
             ops: vec![fade],
             source: None,
+            markers: Vec::new(),
+            found_hits: None,
         };
         assert_eq!(held.one_more(path, &one), Some(&fade));
         assert_eq!(held.one_more(Path::new("other.wav"), &one), None);
         assert_eq!(held.one_more(path, &SoundEdits::default()), None);
-        let two = one.with(fade);
+        let two = one.with(fade, 8);
         assert_eq!(held.one_more(path, &two), None);
         assert_eq!(held.part(2, 5).samples(), [1.0, 1.0, 1.0]);
         assert_eq!(held.part(6, 20).frames(), 2, "inside the sound");

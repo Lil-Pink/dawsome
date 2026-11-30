@@ -100,10 +100,10 @@ fn without_an_input_channel_the_old_version_is_written() {
 #[test]
 fn a_newer_version_is_refused_by_name() {
     let newer =
-        text("p16_unity.json").replacen(r#""format_version":6"#, r#""format_version":14"#, 1);
+        text("p16_unity.json").replacen(r#""format_version":6"#, r#""format_version":15"#, 1);
     let error = Project::load_json(&newer).expect_err("refused");
     assert!(
-        matches!(error, LoadError::UnsupportedVersion(14)),
+        matches!(error, LoadError::UnsupportedVersion(15)),
         "{error}"
     );
     assert!(error.to_string().contains('6'), "{error}");

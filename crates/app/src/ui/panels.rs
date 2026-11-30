@@ -1,7 +1,7 @@
 //! The main window's panels. The Library is a column down the left; the other open panels stack
 //! under the toolbar to its right in a fixed order (rack, playlist, piano roll, mixer). Each
-//! function key toggles one. Settings is no panel of the main window's: its key, digit and
-//! button toggle the Settings window (it once stacked under the mixer, where its
+//! function key toggles one. Settings and Meters are no panels of the main window's: their keys
+//! and buttons toggle windows of their own (Settings once stacked under the mixer, where its
 //! lower options could not be scrolled to and nothing closed it but its key).
 //!
 //! Stacked panels keep a least height each ([`min_height`]; the mixer's is every strip whole
@@ -65,18 +65,34 @@ pub enum Panel {
     /// The settings: MIDI inputs, the typing keyboard, the audio devices, the keys (6, F10). A
     /// window of its own, not stacked.
     Settings,
+    /// The master's meters: its loudness and peaks (7). A window of its own, not stacked.
+    Meters,
 }
 
 impl Panel {
-    /// The panels stacked under the toolbar, top to bottom. The Library is a column of its own
-    /// and Settings a window of its own.
+    /// The panels stacked under the toolbar, top to bottom. The Library is a column of its own,
+    /// Settings and Meters windows of their own.
     pub const STACKED: [Panel; 4] = [Panel::Rack, Panel::Playlist, Panel::PianoRoll, Panel::Mixer];
 
-    /// Every panel, in the order the toolbar's panel buttons show them: the Library, the rack,
+    /// Every panel: the toolbar's ([`Panel::TOOLBAR`]) and Meters, which its key (7) and the
+    /// Edit menu open.
+    pub const ALL: [Panel; 7] = [
+        Panel::Browser,
+        Panel::Rack,
+        Panel::Playlist,
+        Panel::PianoRoll,
+        Panel::Mixer,
+        Panel::Settings,
+        Panel::Meters,
+    ];
+
+    /// The panels the toolbar has a button for, in the order they show: the Library, the rack,
     /// the playlist on the first row; the piano roll, the mixer and the settings on the second.
     /// Why this order: the rack, the playlist, the piano roll and the mixer then read as they
-    /// stack down the window and as the digits 1 to 4 toggle them.
-    pub const ALL: [Panel; 6] = [
+    /// stack down the window and as the digits 1 to 4 toggle them. Why Meters has none: the
+    /// grid's six cells are full, and a seventh column makes the toolbar 27 px wider, so the
+    /// panel buttons fold away 27 px sooner in a narrow window.
+    pub const TOOLBAR: [Panel; 6] = [
         Panel::Browser,
         Panel::Rack,
         Panel::Playlist,
@@ -96,6 +112,7 @@ impl Panel {
             Panel::Mixer => "Mixer",
             Panel::Browser => "Library",
             Panel::Settings => "Settings",
+            Panel::Meters => "Meters",
         }
     }
 
@@ -130,12 +147,19 @@ impl Panel {
             Panel::Mixer => "mixer",
             Panel::Browser => "browser",
             Panel::Settings => "settings",
+            Panel::Meters => "meters",
         }
     }
 
-    /// Its place in [`Panel::STACKED`]; none for the Library and Settings.
+    /// Its place in [`Panel::STACKED`]; none for the Library, Settings and Meters.
     pub fn stacked_index(self) -> Option<usize> {
         Panel::STACKED.iter().position(|&stacked| stacked == self)
+    }
+
+    /// Whether it is a window of its own (Settings, Meters): one that opens when asked for, not
+    /// at the next start, as the instrument window does.
+    pub fn is_window(self) -> bool {
+        matches!(self, Panel::Settings | Panel::Meters)
     }
 }
 
@@ -178,6 +202,7 @@ pub struct Panels {
     pub mixer: bool,
     pub browser: bool,
     pub settings: bool,
+    pub meters: bool,
     /// The open stacked panels shown in windows of their own instead of the stack.
     pub popped: Popped,
 }
@@ -191,6 +216,7 @@ impl Default for Panels {
             mixer: false,
             browser: false,
             settings: false,
+            meters: false,
             popped: Popped::NONE,
         }
     }
@@ -205,6 +231,7 @@ impl Panels {
         mixer: false,
         browser: false,
         settings: false,
+        meters: false,
         popped: Popped::NONE,
     };
 
@@ -216,6 +243,7 @@ impl Panels {
             Panel::Mixer => self.mixer,
             Panel::Browser => self.browser,
             Panel::Settings => self.settings,
+            Panel::Meters => self.meters,
         }
     }
 
@@ -231,6 +259,7 @@ impl Panels {
             Panel::Mixer => self.mixer = open,
             Panel::Browser => self.browser = open,
             Panel::Settings => self.settings = open,
+            Panel::Meters => self.meters = open,
         }
     }
 
@@ -277,6 +306,7 @@ impl Panels {
         mixer: true,
         browser: true,
         settings: false,
+        meters: false,
         popped: Popped::NONE,
     };
 }
@@ -388,7 +418,7 @@ fn given_up_to(panel: Panel, stacked: &[Panel]) -> f32 {
         Panel::PianoRoll if has(Panel::Playlist) => ROLL_SHARE,
         Panel::Playlist if has(Panel::PianoRoll) => MIXER_GAVE_UP - ROLL_SHARE,
         Panel::PianoRoll | Panel::Playlist => MIXER_GAVE_UP,
-        Panel::Rack | Panel::Mixer | Panel::Browser | Panel::Settings => 0.0,
+        Panel::Rack | Panel::Mixer | Panel::Browser | Panel::Settings | Panel::Meters => 0.0,
     }
 }
 
@@ -410,7 +440,7 @@ impl Kept {
             Panel::Rack => self.rack,
             Panel::PianoRoll => self.piano_roll,
             Panel::Mixer => self.mixer,
-            Panel::Playlist | Panel::Browser | Panel::Settings => None,
+            Panel::Playlist | Panel::Browser | Panel::Settings | Panel::Meters => None,
         }
     }
 
@@ -421,7 +451,7 @@ impl Kept {
             Panel::Rack => self.rack = height,
             Panel::PianoRoll => self.piano_roll = height,
             Panel::Mixer => self.mixer = height,
-            Panel::Playlist | Panel::Browser | Panel::Settings => {}
+            Panel::Playlist | Panel::Browser | Panel::Settings | Panel::Meters => {}
         }
     }
 
@@ -469,7 +499,7 @@ pub fn natural_height(
                     + band
             }
             Panel::Mixer => mixer_layout::DEFAULT_HEIGHT,
-            Panel::Playlist | Panel::Browser | Panel::Settings => 0.0,
+            Panel::Playlist | Panel::Browser | Panel::Settings | Panel::Meters => 0.0,
         });
     natural.max(min_height(panel, rack_content) + band)
 }
@@ -1059,6 +1089,7 @@ mod tests {
             mixer: true,
             browser: true,
             settings: false,
+            meters: false,
             popped: Popped::NONE,
         };
         let mut used = PanelUse::default();
@@ -1096,6 +1127,7 @@ mod tests {
             mixer: false,
             browser: true,
             settings: false,
+            meters: false,
             popped: Popped::NONE,
         };
         let stacked: Vec<Panel> = open.stacked().collect();
@@ -1219,6 +1251,7 @@ mod tests {
             mixer: true,
             browser: false,
             settings: false,
+            meters: false,
             popped: Popped::NONE,
         };
         let closed = closed_to_fit(open, Panel::Mixer, &PanelUse::default(), 108.0, 559.0);
@@ -1480,6 +1513,7 @@ mod tests {
                 mixer: false,
                 browser: false,
                 settings: false,
+                meters: false,
                 popped: Popped::NONE,
             }
         );
@@ -1528,7 +1562,8 @@ mod tests {
         }
         let mut names: Vec<&str> = Panel::ALL.iter().map(|panel| panel.name()).collect();
         names.dedup();
-        assert_eq!(names.len(), 6);
+        // Pin moved: 6 before Meters.
+        assert_eq!(names.len(), 7);
         let open: Vec<Panel> = Panels::FIRST_START.open().collect();
         assert_eq!(
             open,

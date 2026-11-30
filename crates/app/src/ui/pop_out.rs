@@ -65,6 +65,7 @@ pub fn hint(panel: Panel) -> String {
         Panel::Mixer => "mixer",
         Panel::Browser => "Library",
         Panel::Settings => "Settings",
+        Panel::Meters => "Meters",
     };
     format!("opens the {name} in its own window")
 }

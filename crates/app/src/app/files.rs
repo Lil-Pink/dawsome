@@ -24,6 +24,7 @@ use crate::project_file::{self, Opened};
 use crate::session::Session;
 use crate::starter_kit;
 use crate::ui::arranger::Arranger;
+use crate::ui::dialog::ExportReport;
 use crate::ui::mixer_state::MixerState;
 use crate::ui::roll::Roll;
 
@@ -159,6 +160,8 @@ pub(super) enum Modal {
         groups: Vec<(&'static str, Vec<String>)>,
     },
     Export(ExportState),
+    /// A WAV or MP3 export's report: the file, what it measured, the plugins that failed.
+    Exported(ExportReport),
 }
 
 /// The window's file state.
@@ -179,6 +182,11 @@ pub(super) struct Files {
 }
 
 impl Files {
+    /// Whether a report (an import's or an export's, whose one answer is OK) is on screen.
+    pub(super) fn showing_report(&self) -> bool {
+        matches!(self.modal, Some(Modal::Report { .. } | Modal::Exported(_)))
+    }
+
     /// Whether `message` may reach the app while a dialog is shown.
     pub(super) fn lets_through(&self, message: &Message) -> bool {
         match message {
@@ -515,7 +523,7 @@ impl App {
     pub(super) fn escape_dialog(&mut self) -> Task<Message> {
         match &self.files.modal {
             Some(Modal::Unsaved) => self.answer_unsaved(Choice::Cancel),
-            Some(Modal::Report { .. }) => {
+            Some(Modal::Report { .. } | Modal::Exported(_)) => {
                 self.files.modal = None;
                 Task::none()
             }
@@ -898,6 +906,8 @@ impl App {
         self.reset_recording();
         self.audio = None;
         self.session = session;
+        // Another song is another programme: the Meters window measures from nothing.
+        self.meters.restart(rate);
         // The new player holds no note.
         self.live_notes.clear();
         self.reconnect_ports();
@@ -999,6 +1009,7 @@ impl App {
     /// The input channels' devices open again for it: the stream's clock and block are new.
     pub(super) fn start_audio(&mut self, player: dawsome_engine::realtime::Player, rate: u32) {
         self.open_output(player, rate);
+        self.measure_master();
         self.time_midi_out();
         self.sync_live_inputs(true);
     }
@@ -1946,7 +1957,8 @@ mod tests {
                 (66_150, 32_767)
             ]
         );
-        assert!(app.notice.as_deref().is_some_and(|n| n.contains("f1.wav")));
+        let report = app.export_report().map(|report| report.file.as_str());
+        assert_eq!(report, Some("f1.wav"), "its report shows");
     }
 
     // Known answer (gen_p25_expected.py's f1_16) through the dialog: F1 at 16 bits with Dither as
@@ -2100,6 +2112,7 @@ mod tests {
             "the export is the command line's song render"
         );
         // Typed bars stay; Pattern chosen again plays the pattern.
+        send(&mut app, FileMessage::CloseReport);
         send(&mut app, FileMessage::Export(ExportKind::Wav));
         assert_eq!(
             app.export_form().map(|form| form.plays),
@@ -2126,6 +2139,7 @@ mod tests {
             )
         );
         // In song mode the dialog chooses the song first.
+        send(&mut app, FileMessage::CloseReport);
         let _ = app.update(Message::ModeSelected(PlayMode::Song));
         send(&mut app, FileMessage::Export(ExportKind::Wav));
         assert_eq!(

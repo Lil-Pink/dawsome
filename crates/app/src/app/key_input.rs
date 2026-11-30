@@ -42,9 +42,11 @@ pub fn message_of(action: Action) -> Message {
         Action::Delete => Message::Delete,
         Action::Duplicate => Message::Duplicate,
         Action::Split => Message::Split,
+        Action::Chop => Message::Chop,
         Action::Crossfade => Message::Crossfade,
         Action::Warp => Message::ToggleWarp,
         Action::QuantizeAudio => Message::QuantizeAudio,
+        Action::SliceMarker => editor_message(action),
         Action::SelectAll => Message::SelectAllNotes,
         Action::Route => Message::RouteToSelectedInsert,
         Action::OpenSelected => Message::OpenSelectedChannel,
@@ -80,6 +82,7 @@ fn editor_message(action: Action) -> Message {
     Message::SampleEditor(match action {
         Action::Delete => Editor::Op(EditorOp::Delete),
         Action::SelectAll => Editor::SelectAll,
+        Action::SliceMarker => Editor::AddMarker,
         _ => Editor::PlayStop,
     })
 }
@@ -281,6 +284,10 @@ impl App {
         }
         if input.key == Key::Named(key::Named::Escape) {
             return Some(Message::Escape(input.window));
+        }
+        // A report's one answer is OK: Enter gives it, as Esc does.
+        if input.key == Key::Named(key::Named::Enter) && self.files.showing_report() {
+            return Some(Message::File(FileMessage::CloseReport));
         }
         let modifiers = input.modifiers;
         let chord = modifiers.control() || modifiers.alt() || modifiers.logo();
@@ -625,6 +632,27 @@ mod tests {
             true,
         )));
         assert!(notes_from(&app, sent).is_empty(), "Enter plays nothing");
+    }
+
+    // A report's one answer is OK, and Enter gives it through the window's own key path; under
+    // a question Enter answers nothing.
+    #[test]
+    fn enter_closes_a_report() {
+        use super::super::files::Modal;
+        let (mut app, _player) = app_on(Path::new(F1));
+        app.files.modal = Some(Modal::Report {
+            summary: "Exported song.mid".to_owned(),
+            groups: Vec::new(),
+        });
+        let none = Modifiers::empty();
+        tap(&mut app, Key::Named(Named::Enter), Code::Enter, none);
+        assert!(app.files.modal.is_none(), "Enter closes the report");
+        app.files.modal = Some(Modal::Unsaved);
+        tap(&mut app, Key::Named(Named::Enter), Code::Enter, none);
+        assert!(
+            matches!(app.files.modal, Some(Modal::Unsaved)),
+            "the question waits for its answer"
+        );
     }
 
     // Shift+Delete deletes the selection, a second default chord (a habit the

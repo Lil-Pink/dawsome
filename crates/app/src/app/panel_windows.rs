@@ -356,8 +356,8 @@ impl App {
                 view = view.extend(self.divider_view(None, Panel::Mixer));
                 view.push(self.mixer_view(height)).into()
             }
-            Panel::Browser | Panel::Settings => {
-                unreachable!("the Library and Settings are never popped")
+            Panel::Browser | Panel::Settings | Panel::Meters => {
+                unreachable!("the Library, Settings and Meters are never popped")
             }
         };
         container(view)

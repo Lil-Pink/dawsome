@@ -27,8 +27,8 @@ pub use automation::{
     MAX_AUTOMATIONS, TENSION_RANGE, VALUE_RANGE,
 };
 pub use edits::{
-    EditsProblem, EditsSource, SoundEdits, SoundOp, EDIT_GAIN_RANGE, MAX_SOUND_EDITS,
-    NORMALIZE_RANGE,
+    EditsProblem, EditsSource, FoundHits, SoundEdits, SoundOp, DEFAULT_SENSITIVITY,
+    EDIT_GAIN_RANGE, MAX_SENSITIVITY, MAX_SLICE_MARKERS, MAX_SOUND_EDITS, NORMALIZE_RANGE,
 };
 pub use input::{InputChannels, InputSource};
 pub use key::{KeyError, KeySignature, PitchClass, Scale};
@@ -40,7 +40,7 @@ pub use mixer::{
     UNITY_FADER,
 };
 pub use sound::{
-    Gate, Sound, ATTACK_RANGE, BEND_RANGE, CENT_RANGE, CUTOFF_RANGE, DEFAULT_BEND_RANGE,
+    Gate, SliceMode, Sound, ATTACK_RANGE, BEND_RANGE, CENT_RANGE, CUTOFF_RANGE, DEFAULT_BEND_RANGE,
     RELEASE_RANGE, RESONANCE_RANGE, SEMITONE_RANGE, START_RANGE, VELOCITY_RANGE,
 };
 
@@ -98,7 +98,9 @@ pub const MIDI_OUT_FORMAT_VERSION: u32 = 7;
 /// those refuses it by its version. Why not read past, as `copied_from` is: an older build would
 /// play the file unedited (a crop undone, a fade gone) and drop the edits when it saved. The
 /// list's `source` (what its first op found of the sound) came within version 8: a build before
-/// it reads past it, as it reads past every field beside the ops, since it plays nothing.
+/// it reads past it, as it reads past every field beside the ops, since it plays nothing. So did
+/// its slice markers (`markers`), marks only: a list of markers alone is written, at this version
+/// ([`SoundEdits::nothing_to_write`]), and a build before them reads past them.
 pub const EDITS_FORMAT_VERSION: u32 = 8;
 
 /// The `format_version` this build writes for a project with a synth channel
@@ -143,6 +145,14 @@ pub const FADES_FORMAT_VERSION: u32 = 12;
 /// build before it would play the clip at one ratio and drop the markers when it saved; by the
 /// version it refuses the file, saying which versions it reads.
 pub const WARP_FORMAT_VERSION: u32 = 13;
+
+/// The `format_version` this build writes for a project with a sampler whose keys play its
+/// sound's slices ([`Sound::slices`]); it reads as version 13 does, with the setting. A project
+/// without one keeps its version and bytes; this version wins over every other. Why its own
+/// version and not a field a build reads past: a build before it would refuse the setting by
+/// its name, an error that names no version, or (had it read past) play the slices as the whole
+/// sound at the keys' speeds; by the version it refuses the file, saying which versions it reads.
+pub const SLICES_FORMAT_VERSION: u32 = 14;
 
 /// The most tracks a playlist holds: the range of the project-file playlist item's track index.
 pub const MAX_TRACKS: usize = 500;
@@ -228,6 +238,13 @@ pub const CLIP_GAIN_RANGE: RangeInclusive<f32> = 0.0..=4.0;
 
 /// The most audio clips a playlist holds: the player keeps a source slot for each.
 pub const MAX_AUDIO_CLIPS: usize = 4096;
+
+/// The declick's length at `rate`: 2 ms in frames, rounded half up (96 at 48 kHz, 88 at
+/// 44.1 kHz). The ramp the compiler gives an audio clip's edge that cuts into its sound, and
+/// the least a cut on the playlist keeps from the one before it.
+pub fn declick_frames(rate: u32) -> u64 {
+    (2 * u64::from(rate) + 500) / 1000
+}
 
 /// How far a stretch may lengthen or shorten its file: to at most 4 times its frames, and to at
 /// least a quarter of them.
@@ -563,11 +580,12 @@ impl Channel {
         }
     }
 
-    /// What makes the channel's edits ones it cannot hold: any on a channel that plays no file of
-    /// its own, too many, an op over no frames or a gain out of its range.
+    /// What makes the channel's edits ones it cannot hold: any (an op or a slice marker) on a
+    /// channel that plays no file of its own, too many, an op over no frames, a gain out of its
+    /// range, too many slice markers or one out of place.
     pub(crate) fn edits_problem(&self) -> Option<ValidationError> {
         let channel = || self.name.clone();
-        if !self.edits.is_empty() && !self.plays_a_file() {
+        if !self.edits.nothing_to_write() && !self.plays_a_file() {
             return Some(ValidationError::EditsOnOtherKind { channel: channel() });
         }
         Some(match self.edits.problem()? {
@@ -585,6 +603,32 @@ impl Channel {
                 channel: channel(),
                 index,
                 centi_db,
+            },
+            EditsProblem::TooManyMarkers(count) => ValidationError::TooManySliceMarkers {
+                channel: channel(),
+                count,
+            },
+            EditsProblem::MarkerOutOfPlace { index, frame } => {
+                ValidationError::SliceMarkerOutOfPlace {
+                    channel: channel(),
+                    index,
+                    frame,
+                }
+            }
+            EditsProblem::FoundOutOfPlace { index, frame } => {
+                ValidationError::FoundMarkerOutOfPlace {
+                    channel: channel(),
+                    index,
+                    frame,
+                }
+            }
+            EditsProblem::MarkedTwice(frame) => ValidationError::SliceMarkedTwice {
+                channel: channel(),
+                frame,
+            },
+            EditsProblem::Sensitivity(sensitivity) => ValidationError::FindHitsSensitivity {
+                channel: channel(),
+                sensitivity,
             },
         })
     }
@@ -634,7 +678,7 @@ struct ChannelFile<Sample, Processor> {
     midi_out: Option<MidiOut>,
     #[serde(default, skip_serializing_if = "Sound::is_default")]
     sound: Sound,
-    #[serde(default, skip_serializing_if = "SoundEdits::is_empty")]
+    #[serde(default, skip_serializing_if = "SoundEdits::nothing_to_write")]
     edits: SoundEdits,
 }
 
@@ -1185,7 +1229,7 @@ pub enum LoadError {
     #[error("not a valid project file: {0}")]
     Json(#[from] serde_json::Error),
     #[error(
-        "format_version {0} is not supported (this build reads versions 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12 and 13)"
+        "format_version {0} is not supported (this build reads versions 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13 and 14)"
     )]
     UnsupportedVersion(u32),
     #[error("tempo_bpm {0} is not a positive tempo")]
@@ -1286,6 +1330,26 @@ pub enum ValidationError {
     EditsOnOtherKind { channel: String },
     #[error("channel '{channel}' has {count} sound edits; a sound holds at most 1000")]
     TooManySoundEdits { channel: String, count: usize },
+    #[error("channel '{channel}' has {count} slice markers, placed by hand and found; a sound holds at most 256")]
+    TooManySliceMarkers { channel: String, count: usize },
+    #[error("channel '{channel}': found slice marker {index} at frame {frame} is at the sound's start or not after the one before it")]
+    FoundMarkerOutOfPlace {
+        channel: String,
+        index: usize,
+        frame: u64,
+    },
+    #[error(
+        "channel '{channel}': frame {frame} is a slice marker placed by hand and a found one too"
+    )]
+    SliceMarkedTwice { channel: String, frame: u64 },
+    #[error("channel '{channel}': Find hits' sensitivity {sensitivity} is past 100")]
+    FindHitsSensitivity { channel: String, sensitivity: u8 },
+    #[error("channel '{channel}': slice marker {index} at frame {frame} is at the sound's start or not after the one before it")]
+    SliceMarkerOutOfPlace {
+        channel: String,
+        index: usize,
+        frame: u64,
+    },
     #[error(
         "channel '{channel}': sound edit {index} is over frames {from}..{to}, which hold none"
     )]
@@ -1546,14 +1610,16 @@ impl Project {
             1 => serde_json::from_str::<v1::ProjectFile>(text)?.into_project()?,
             // Version 4 added the instrument channel, 5 the sound settings, 6 the input channel,
             // 7 its MIDI out, 8 a sound's edits, 9 the synth channel, 10 a time signature
-            // other than 4/4, 11 the key, 12 an audio clip's fades and 13 its warp markers, and nothing else, so they read with the same shape; a version 2
+            // other than 4/4, 11 the key, 12 an audio clip's fades, 13 its warp markers and 14 a
+            // sampler's keyed slices, and nothing else, so they read with the same shape; a version 2
             // file is a version 4 file without an instrument channel, a version 4 file a version
             // 5 file without sound settings, a version 5 file a version 6 file without an input
             // channel, a version 6 file a version 7 file without a MIDI out, a version 7 file a
             // version 8 file without edits, a version 8 file a version 9 file without a synth
             // channel, a version 9 file a version 10 file in 4/4, and a version 10 file a
             // version 11 file without a key, a version 11 file a version 12 file without fades,
-            // and a version 12 file a version 13 file without warp markers.
+            // a version 12 file a version 13 file without warp markers, and a version 13 file a
+            // version 14 file without keyed slices.
             FORMAT_VERSION
             | INSTRUMENT_FORMAT_VERSION
             | SOUND_FORMAT_VERSION
@@ -1564,7 +1630,8 @@ impl Project {
             | METER_FORMAT_VERSION
             | KEY_FORMAT_VERSION
             | FADES_FORMAT_VERSION
-            | WARP_FORMAT_VERSION => serde_json::from_str::<Self>(text)?,
+            | WARP_FORMAT_VERSION
+            | SLICES_FORMAT_VERSION => serde_json::from_str::<Self>(text)?,
             other => return Err(LoadError::UnsupportedVersion(other)),
         };
         project.mixer.adopt_former_native_ids();
@@ -1617,7 +1684,8 @@ impl Project {
     /// an instrument channel, 5 when a channel holds sound settings, 6 when it has an input
     /// channel, 7 when one of those has a MIDI out, 8 when a sound has edits, 9 when it has a
     /// synth channel, 10 when its time signature is not 4/4, 11 when it has a key, 12 when an
-    /// audio clip fades, 13 when one has warp markers): compact, fields in a fixed order, channels and patterns by
+    /// audio clip fades, 13 when one has warp markers, 14 when a sampler plays its slices from
+    /// keys): compact, fields in a fixed order, channels and patterns by
     /// ID, notes by (tick, channel, key). Equal projects give identical bytes, so an undo can be
     /// checked byte for byte.
     ///
@@ -1649,7 +1717,7 @@ impl Project {
         let edits = self
             .channels
             .values()
-            .any(|channel| !channel.edits.is_empty());
+            .any(|channel| !channel.edits.nothing_to_write());
         let synths = self
             .channels
             .values()
@@ -1663,7 +1731,13 @@ impl Project {
         let fades = self.playlist.clips.values().any(|clip| {
             matches!(clip.item, ClipItem::Audio { fade_in, fade_out, .. } if fade_in > 0 || fade_out > 0)
         });
-        let format_version = if !self.playlist.warps.is_empty() {
+        let slices = self
+            .channels
+            .values()
+            .any(|channel| channel.sound.slices.is_on());
+        let format_version = if slices {
+            SLICES_FORMAT_VERSION
+        } else if !self.playlist.warps.is_empty() {
             WARP_FORMAT_VERSION
         } else if fades {
             FADES_FORMAT_VERSION

@@ -30,6 +30,9 @@ Some of the features that I think are kinda nice:
 - **Swing.** Each pattern gets its own swing knob at the top of the channel rack, from straight (50%) up to 75%, and it nudges every second 16th note late for that shuffle feel. What you hear is what you export, WAV, stems and MIDI files included. Quantize in the piano roll has a swing setting too, and it previews where your notes will land before you commit (the originals stay as faint ghosts until you hit Quantize).
 - **Time signatures.** 4/4 isn't the only option anymore: set 3/4, 6/8, 7/8, 12/8 or anything up to 24 beats right next to the tempo, give a single pattern a signature of its own, or change the signature partway through the song from the playlist's ruler. The step grid, the piano roll and playlist grids, the metronome and the count-in all follow it, and MIDI and DAWproject exports carry the changes over.
 - **A mixer.** Right-click a channel, pick "Mixer insert…", and it gets its own strip with a three-band EQ, delay, reverb, a compressor and a saturator ready to go. Its slots also take a filter, distortion, chorus, flanger, phaser, gate and stereo width (thirteen built-in effects in all, counting the limiter on the master).
+- **Sample chopping.** Chop a loop at every beat with one shortcut, or open it in the sample editor and hit Find hits to have Dawsome mark the drum hits for you. From there you can split the clip at those marks, or press Slice to keys: every slice lands on its own key, and you get a pattern that replays the loop, ready to shuffle around in the piano roll.
+- **Tempo of a loop.** Double-click an audio clip and Dawsome tells you its tempo. One button stretches the loop to fit your song, another sets your song to the loop's tempo.
+- **Meters.** Press 7 to see how loud your song is (the LUFS number streaming services go by), how high its peaks get, and a spectrum of the mix. Every WAV or MP3 export shows you the same numbers when it's done.
 - **Native Synth Plugin.** Dawsome Synth sits at the top of the Library's plugins: two oscillators, unison, a filter with its own envelope, an LFO and glide, all as knobs in one window. It comes with eight presets to start from (leads, basses, a pad, a pluck and more), and you can save your own sounds and load them into any project.
 - **Plugins.** CLAP and VST3 instruments and effects both work, their windows open in Dawsome. Plugins without a window of their own get a generated one with every parameter automatable.
 - **Virtual instruments in the box.** Two upright pianos (Upright Piano and Upright Knight), four electric pianos (Electric Piano, Dreamy EP, Turismo EP and Reed Piano), three basses, acoustic and electric guitar, organ, two pads, strings, marimba and two drum kits, all made by me or public domain (CC0), plus Surge XT as a bundled synth. Bring your own SFZ instruments and sample folders.
@@ -50,17 +53,16 @@ The full reference, every panel and setting, is in [docs/manual.md](docs/manual.
 
 ## What's missing (and what's next)
 
-Compared to the paid DAWs, Dawsome still lacks: audio warping or beat detection, a clip launcher, take comping, VST2, or a Mac build. Most of that is coming, though probably not MacOS and definitely not VST2 (Steinberg no longer licenses it to anyone).
+Compared to the paid DAWs, Dawsome still lacks: loops that follow the song's tempo on their own, a clip launcher, take comping, VST2, or a Mac build. Most of that is coming, though probably not MacOS and definitely not VST2 (Steinberg no longer licenses it to anyone).
 
 Roughly in the order I plan to add these features:
 
-1. **Meters and a spectrum view** on the master, with loudness so you can check a mix without a plugin.
-2. **Piano roll helpers.** Chord, arpeggiate, strum, and a preset browser for plugin patches.
-3. **Audio warping and tempo detection**, so a dropped loop follows the song on its own.
-4. **Sample chopping** and finer, precision sample editing.
-5. **Take comping.**
-6. **A clip launcher** for playing live.
-7. **macOS**, if I get my hands on a Mac or receive outside help.
+1. **Piano roll helpers.** Chord, arpeggiate, strum, and a preset browser for plugin patches.
+2. **Loops that follow the song**, so a dropped loop fits the tempo on its own and keeps up when you change it.
+3. **Finer, precision sample editing.**
+4. **Take comping.**
+5. **A clip launcher** for playing live.
+6. **macOS**, if I get my hands on a Mac or receive outside help.
 
 `CONTRIBUTING.md` has the build and the one check command that runs everything. [docs/architecture.md](docs/architecture.md) maps the code: what each crate owns, which crates depend on which, and what each library is for. Effects would be nice first contributions (an effect is one type implementing one trait, and there are two Airwindows ports to copy from) and anything on the list above. If you find a bug, one line with what you did, what you expected, and what happened is plenty.
 

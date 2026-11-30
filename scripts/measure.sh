@@ -116,6 +116,10 @@ run i_p7_clap_idle "(i) p7_sine (CLAP), idle" --load "$f/p7_sine.json" \
     --plugin-path "$plugins" --cache "$catalogue"
 run j_panels_playing "(j) as (h), song, playing" --load "$fixtures/h_session.json" --song \
     --panels playlist,piano-roll,mixer --window-size 1700x952 --play
+run k_meters_playing "(k) as (c), Meters open, playing" --load "$f/f1_four_on_floor.json" \
+    --panels rack,meters --play
+run l_meters_idle "(l) F1, Meters open, idle" --load "$f/f1_four_on_floor.json" \
+    --panels rack,meters
 
 if [ -n "${MEASURE_BEFORE:-}" ]; then
     python3 -I scripts/measure.py report "$results" "$MEASURE_BEFORE" >"$out_dir/results.md"

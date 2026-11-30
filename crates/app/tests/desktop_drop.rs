@@ -247,7 +247,10 @@ fn printed_pointer(line: &str) -> Option<(i32, i32)> {
 #[ignore = "needs an X display; opens a window (scripts/ui-check.sh runs it)"]
 fn a_file_dropped_over_xdnd_lands_where_the_x_server_says_the_pointer_is() {
     let Ok((conn, screen)) = RustConnection::connect(None) else {
-        println!("desktop drop: no X display, skipped");
+        println!(
+            "SKIPPED a_file_dropped_over_xdnd_lands_where_the_x_server_says_the_pointer_is \
+             [x-display]: no X display"
+        );
         return;
     };
     let root = conn.setup().roots[screen].root;

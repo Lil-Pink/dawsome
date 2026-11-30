@@ -11,9 +11,10 @@ hound.workspace = true
 thiserror.workspace = true
 # Resampling on load, at a fixed ratio. Default features only, as in the app.
 rubato = "5.1"
-# Decoding: WAV/PCM, AIFF and AIFC (PCM and float), FLAC, Ogg Vorbis and MP3, pure Rust. 0.5 is
-# the line the disk-streaming crate (creek) builds on, so the tree keeps one symphonia.
-symphonia = { version = "0.5", default-features = false, features = ["wav", "aiff", "pcm", "flac", "ogg", "vorbis", "mp3"] }
+# Decoding: WAV/PCM, AIFF and AIFC (PCM and float), FLAC, Ogg Vorbis and MP3, pure Rust. Its
+# gapless trimming is undone (src/decode.rs `untrimmed`): a sound decodes to the frames 0.5
+# gave, which projects count; tests/fixtures/gen_p45_expected.py holds them.
+symphonia = { version = "0.6.1", default-features = false, features = ["wav", "aiff", "pcm", "flac", "ogg", "vorbis", "mp3"] }
 # Disk streaming for long audio clips: a reader thread per file fills a ring the audio thread
 # reads without waiting. It reads through our own symphonia decoder (src/stream/decoder.rs),
 # which seeks by exact frame; creek's own seeks by a time in seconds, a frame early at times.

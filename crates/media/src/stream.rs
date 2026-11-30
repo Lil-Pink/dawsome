@@ -277,6 +277,65 @@ mod tests {
         }
     }
 
+    // gen_p45's FLAC, Vorbis and MP3 sounds stream as long as they decode into memory
+    // (crate::decode, which tests/formats.rs holds to the known answers), and the frames they
+    // decode to, opened at a frame or seeked there (after the reader reached the end, too):
+    // across packets, at a FLAC block's edge (4096) and at the end. FLAC to the bit; a lossy
+    // sound within its tolerance, as a decode begun at a seek lacks the frames before it (one
+    // frame off would be off by its shift error, over 4 times that).
+    #[test]
+    fn compressed_sounds_stream_the_frames_they_decode_to() {
+        let text = std::fs::read_to_string(fixture("p45_expected.json")).expect("p45_expected");
+        let answers: serde_json::Value = serde_json::from_str(&text).expect("parses");
+        let dir = fixture(answers["dir"].as_str().expect("dir"));
+        let cases = ["flac", "lossy"]
+            .iter()
+            .flat_map(|group| answers[group].as_object().expect("a group").values());
+        for case in cases {
+            let path = dir.join(case["file"].as_str().expect("file"));
+            let decoded = crate::decode::decode(&path).expect("decodes");
+            let mut seeking =
+                StreamingSource::open(&path, 0, None, Waiting::UntilReady).expect("opens");
+            let frames = seeking.frames();
+            assert_eq!(frames, decoded.frames() as u64, "{path:?}: frames");
+            let tolerance = case["tolerance"].as_f64().unwrap_or(0.0) as f32;
+            let mut out = vec![[0.0; 2]; 700];
+            for start in [
+                0,
+                1,
+                1151,
+                1152,
+                4000,
+                4095,
+                4096,
+                4097,
+                frames - 300,
+                frames - 1,
+            ] {
+                let mut opened = StreamingSource::open(&path, start, None, Waiting::UntilReady)
+                    .unwrap_or_else(|error| panic!("{path:?} opens at {start}: {error:?}"));
+                for (name, source) in [("opened", &mut opened), ("seeked", &mut seeking)] {
+                    assert_eq!(source.read(start, &mut out), SourceRead::Ready);
+                    for (k, frame) in out.iter().enumerate() {
+                        let at = start as usize + k;
+                        let side = |c: usize| {
+                            let c = c.min(decoded.channels - 1);
+                            match at < frames as usize {
+                                true => decoded.samples[at * decoded.channels + c],
+                                false => 0.0,
+                            }
+                        };
+                        let off = (frame[0] - side(0)).abs().max((frame[1] - side(1)).abs());
+                        assert!(
+                            off <= tolerance,
+                            "{path:?} {name} at {start}: frame {at} {frame:?}, off by {off}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     /// p8_saw.wav's saw, 10 s long at 44.1 kHz: each block cached after a seek takes the
     /// reader thread a while.
     fn long_saw() -> std::path::PathBuf {

@@ -159,36 +159,78 @@ fn process_never_touches_the_heap() {
     let control = heap_calls_during(|| drop(std::hint::black_box(vec![0u8; 64])));
     assert!(control > 0, "the counting allocator is not counting");
 
-    for (name, project) in [
+    // With the master's meter on too: measuring playing and stopped, its records put on the
+    // ring while the UI drains it (the first 100 calls) and dropped once it is full. And with
+    // the spectrum's feed on as well: the master's frames put on its ring likewise, then
+    // dropped once it is full (half a second, under 50 calls of 512 frames).
+    let cases = [
         ("F1", f1_project()),
         ("dense", dense_project()),
         ("pitched", pitched_project()),
-    ] {
+    ];
+    let feeds = [(false, false), (true, false), (true, true)];
+    let runs = cases
+        .iter()
+        .flat_map(|case| feeds.map(|(meter, spectrum)| (case, meter, spectrum)));
+    for ((name, project), meter, spectrum) in runs {
         // A sample longer than a block and a bar keeps voices sounding across block edges and
         // the loop point, and fills the dense plan's voice pool.
         let sample = vec![0.5; DENSE_SAMPLE_FRAMES];
-        let (mut link, mut player) = playing(&project, &sample);
+        let (mut link, mut player) = playing(project, &sample);
+        link.send(Control::Meter(meter))
+            .expect("room in the control ring");
+        link.send(Control::Spectrum(spectrum))
+            .expect("room in the control ring");
         let mut out = vec![[0.0; 2]; 512];
-        let (mut calls, mut swaps) = (0, 0);
+        let (mut calls, mut swaps, mut fed) = (0, 0, 0);
+        let mut records = Vec::with_capacity(1000);
         for call in 0..1000 {
             // The UI half's work happens between calls, outside the measurement: compiling and
             // boxing a plan allocates, and dropping a retired one frees.
             if call % 100 == 50 {
-                let plan = plan_with_sample(&project, PlayMode::Pattern(PatternId(1)), &sample);
+                let plan = plan_with_sample(project, PlayMode::Pattern(PatternId(1)), &sample);
                 link.push_plan(plan).expect("same time base");
             }
             if call == 500 {
                 link.send(Control::SetTempo(MilliBpm(140_000)))
                     .expect("room in the control ring");
             }
+            if call == 800 {
+                link.send(Control::Stop).expect("room in the control ring");
+            }
             calls += heap_calls_during(|| player.process(&mut out));
             swaps += link.drain_retired();
+            if call < 100 {
+                link.read_meter_records(&mut records);
+                fed += link.read_spectrum(|_| {});
+            }
         }
         assert_eq!(
             calls, 0,
-            "{name}: Player::process made {calls} heap calls in 1000 calls"
+            "{name}, meter {meter}, spectrum {spectrum}: Player::process made {calls} heap \
+             calls in 1000 calls"
+        );
+        assert_eq!(
+            fed > 0,
+            spectrum,
+            "{name}: frames only with the spectrum on"
+        );
+        assert_eq!(
+            link.spectrum_dropped() > 0,
+            spectrum,
+            "{name}: a full spectrum ring drops frames"
         );
         assert_eq!(swaps, 10, "{name}: every pushed plan was swapped in");
+        assert_eq!(
+            !records.is_empty(),
+            meter,
+            "{name}: records only with the meter on"
+        );
+        assert_eq!(
+            link.meter_dropped() > 0,
+            meter,
+            "{name}: a full ring drops records"
+        );
     }
 }
 

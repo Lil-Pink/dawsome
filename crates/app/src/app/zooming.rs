@@ -93,6 +93,7 @@ impl App {
         self.instrument_place = rezoomed(self.instrument_place);
         self.settings_place = rezoomed(self.settings_place);
         self.help.place = rezoomed(self.help.place);
+        self.meters.place = rezoomed(self.meters.place);
         self.params.place = rezoomed(self.params.place);
         self.editor.place = rezoomed(self.editor.place);
         self.panel_windows.rezoom(was, now);
@@ -108,6 +109,7 @@ impl App {
             (self.instrument_window, PopOut::Instrument),
             (self.settings_window, PopOut::Settings),
             (self.help.window, PopOut::Help),
+            (self.meters.window, PopOut::Meters),
             (self.jam.window, PopOut::Jam),
             (self.params.window, PopOut::Params),
             (self.editor.window, PopOut::SampleEditor),

@@ -13,9 +13,12 @@
 //! on: the accent kept through a theme chosen, which otherwise gives the theme's own back), the
 //! piano roll's notes' colour of the user's own
 //! (`"ui_note_color"`, likewise; none: each channel's own),
-//! the instrument window's, the Help window's, the parameter window's and the sample editor's
-//! size and position (`"instrument_window"`, `"help_window"`, `"params_window"`,
-//! `"sample_editor_window"`), the Settings window's position alone (`"settings_window"`: it
+//! the instrument window's, the Help window's, the Meters window's, the parameter window's and
+//! the sample editor's size and position (`"instrument_window"`, `"help_window"`,
+//! `"meters_window"`, `"params_window"`, `"sample_editor_window"`), the Meters window's
+//! loudness target (`"loudness_target"`, −16 or −23, written only when not −14; any other value
+//! reads as −14) and its spectrum's Tilt (`"spectrum_tilt"`, written only while on), the
+//! Settings window's position alone (`"settings_window"`: it
 //! opens as a share of the main window's size each time and cannot be resized, so a size an
 //! earlier build kept there is passed over on reading and gone from the next save), each
 //! popped panel's window's (`"panel_windows"`: a panel's name to its place, written once one
@@ -59,6 +62,7 @@ use serde_json::{Map, Value};
 use crate::desktop::PopOut;
 use crate::keys::{Keys, NoteLayout};
 use crate::project_file::{self, SaveError};
+use crate::ui::meters_layout::Target;
 use crate::ui::palette::{Rgb, ThemeId};
 use crate::ui::panels::{Kept, Panel, Panels};
 use crate::ui::playlist_layout::{self, Lanes};
@@ -276,14 +280,14 @@ pub fn fit_to_monitor(size: Size, monitor: Size) -> Option<Size> {
 
 impl WindowLayout {
     /// The layout of a window with `panels` open, `size` when not maximized (in the system's
-    /// logical pixels: the window's own times the zoom). The Settings window is left out: like
-    /// the instrument window it opens when asked for, not at the next start (it was a panel of
-    /// the main window's before).
+    /// logical pixels: the window's own times the zoom). The Settings and Meters windows are
+    /// left out: like the instrument window they open when asked for, not at the next start
+    /// (Settings was a panel of the main window's before).
     pub fn of(panels: Panels, size: Size, maximized: bool) -> Self {
         Self {
             panels: panels
                 .open()
-                .filter(|&panel| panel != Panel::Settings)
+                .filter(|&panel| !panel.is_window())
                 .map(|panel| panel.name().to_owned())
                 .collect(),
             width: size.width,
@@ -434,7 +438,7 @@ pub fn start_window(saved: Option<&WindowLayout>, zoom: Zoom) -> StartWindow {
         .panels
         .iter()
         .filter_map(|name| Panel::from_name(name))
-        .filter(|&panel| panel != Panel::Settings)
+        .filter(|&panel| !panel.is_window())
     {
         panels.set(panel, true);
     }
@@ -502,6 +506,27 @@ pub struct Settings {
         skip_serializing_if = "Option::is_none"
     )]
     pub help_window: Option<WindowPlace>,
+    /// The Meters window's size and position when it last closed; none before.
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub meters_window: Option<WindowPlace>,
+    /// The Meters window's loudness target, LUFS; written only when not −14, the default.
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    loudness_target: Option<i64>,
+    /// Whether the Meters window's spectrum is tilted; written only while on.
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    spectrum_tilt: Option<bool>,
     /// The parameter window's size and position when it last closed; none before.
     #[serde(
         default,
@@ -941,6 +966,29 @@ impl Settings {
         self.snap_to_zero != Some(false)
     }
 
+    /// The Meters window's loudness target: as kept; −14 when none is, or a value that is no
+    /// target.
+    pub fn loudness_target(&self) -> Target {
+        self.loudness_target
+            .and_then(Target::of_lufs)
+            .unwrap_or_default()
+    }
+
+    /// Keeps `target`; the default, −14, is written as nothing.
+    pub fn set_loudness_target(&mut self, target: Target) {
+        self.loudness_target = (target != Target::default()).then_some(target.lufs());
+    }
+
+    /// Whether the Meters window's spectrum is tilted: off unless switched on.
+    pub fn spectrum_tilt(&self) -> bool {
+        self.spectrum_tilt == Some(true)
+    }
+
+    /// Switches the spectrum's Tilt on or off; off, the default, is written as nothing.
+    pub fn set_spectrum_tilt(&mut self, on: bool) {
+        self.spectrum_tilt = on.then_some(true);
+    }
+
     /// Switches the sample editor's Snap to zero on or off.
     pub fn set_snap_to_zero(&mut self, on: bool) {
         self.snap_to_zero = (!on).then_some(false);
@@ -1333,6 +1381,15 @@ impl Settings {
             let help_window = rest
                 .remove("help_window")
                 .and_then(|value| serde_json::from_value(value).ok());
+            let meters_window = rest
+                .remove("meters_window")
+                .and_then(|value| serde_json::from_value(value).ok());
+            let loudness_target = rest
+                .remove("loudness_target")
+                .and_then(|value| serde_json::from_value(value).ok());
+            let spectrum_tilt = rest
+                .remove("spectrum_tilt")
+                .and_then(|value| serde_json::from_value(value).ok());
             let params_window = rest
                 .remove("params_window")
                 .and_then(|value| serde_json::from_value(value).ok());
@@ -1384,6 +1441,9 @@ impl Settings {
                 instrument_window,
                 settings_window,
                 help_window,
+                meters_window,
+                loudness_target,
+                spectrum_tilt,
                 params_window,
                 sample_editor_window,
                 panel_windows,

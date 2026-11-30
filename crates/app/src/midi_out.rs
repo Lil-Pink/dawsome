@@ -913,7 +913,11 @@ mod tests {
         };
         let (first, second): (Heard, Heard) = Default::default();
         let Some(life) = make(&first) else {
-            eprintln!("no ALSA sequencer: the unplug test cannot run here");
+            crate::test_plugins::skipped(
+                "a_port_that_went_and_came_back_ends_its_notes_then_plays_again",
+                "alsa-seq",
+                "no ALSA sequencer: the unplug test cannot run here",
+            );
             return;
         };
         let port = format!("{client}:{client}");

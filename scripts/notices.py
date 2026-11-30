@@ -131,8 +131,9 @@ dawsome-app, word for word as each ships them, in four parts:
   Beside the programs: Surge XT, a separate plugin
 
 A crate whose folder holds no license file is listed with its license and repository, where the
-text is. Code ported into Dawsome from others (Airwindows) is in THIRD_PARTY.md with its license
-text; THIRD_PARTY.md also lists each crate under a license other than MIT or Apache-2.0.
+text is. Code ported into Dawsome from others (Airwindows, and libebur128's K-weighting
+constants) is in THIRD_PARTY.md with its license text; THIRD_PARTY.md also lists each crate
+under a license other than MIT or Apache-2.0.
 
 The programs also use libraries the system provides when they run (on Linux ALSA, JACK, PipeWire,
 D-Bus, the X11 and Wayland libraries and the graphics driver; on Windows the system's DLLs);

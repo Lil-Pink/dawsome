@@ -43,8 +43,13 @@ mod record;
 mod session;
 mod sets;
 mod settings;
+mod spectrum;
 mod starter_kit;
 mod synth_presets;
+// Where the test plugins are, and the line a test that cannot run here prints.
+#[cfg(test)]
+#[path = "../../../tests/support/test_plugins.rs"]
+mod test_plugins;
 mod ui;
 mod window_stats;
 mod zoom;
@@ -278,6 +283,13 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let clip_properties = match args::take_clip_properties(&mut raw) {
+        Ok(clip) => clip,
+        Err(error) => {
+            eprintln!("dawsome-app: {error}\n\n{}", args::USAGE);
+            return ExitCode::from(2);
+        }
+    };
     let curve_menu = match args::take_curve_menu(&mut raw) {
         Ok(automation) => automation,
         Err(error) => {
@@ -350,6 +362,7 @@ fn main() -> ExitCode {
             || drag_over.is_some()
             || channel_menu.is_some()
             || select_clip.is_some()
+            || clip_properties.is_some()
             || curve_menu.is_some()
             || slot_menu.is_some()
             || library_menu.is_some()
@@ -383,6 +396,11 @@ fn main() -> ExitCode {
             Some("--screenshot-window instrument needs the window --open-instrument opens")
         } else if window == headless::ShotWindow::Settings && !args.panels.settings {
             Some("--screenshot-window settings needs the window --panels settings opens")
+        } else if window == headless::ShotWindow::Meters
+            && !args.panels.meters
+            && shown != Some(args::Shown::Meters)
+        {
+            Some("--screenshot-window meters needs the window --panels meters or --show meters opens")
         } else if window == headless::ShotWindow::Help
             && !matches!(shown, Some(args::Shown::Help(_)))
         {
@@ -406,6 +424,16 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     }
+    if matches!(shown, Some(args::Shown::Meters | args::Shown::ExportReport))
+        && args.project.is_none()
+    {
+        eprintln!(
+            "dawsome-app: --show meters and --show export-report measure a project: open one \
+             (--load)\n\n{}",
+            args::USAGE
+        );
+        return ExitCode::from(2);
+    }
     let scripted = args.script != headless::Script::default()
         || extras.scripted()
         || shown.is_some()
@@ -416,6 +444,7 @@ fn main() -> ExitCode {
         || drag_over.is_some()
         || channel_menu.is_some()
         || select_clip.is_some()
+        || clip_properties.is_some()
         || curve_menu.is_some()
         || slot_menu.is_some()
         || library_menu.is_some()
@@ -646,9 +675,7 @@ fn main() -> ExitCode {
             if let Some(sfz) = &library_preview {
                 app.preview_set_at_start(sfz);
             }
-            if let Some(shown) = shown {
-                app.show_at_start(shown);
-            }
+            let shown = shown.map_or_else(Task::none, |shown| app.show_at_start(shown));
             if let Some(page) = settings_page {
                 app.show_settings_page(page);
             }
@@ -678,7 +705,7 @@ fn main() -> ExitCode {
                 None => Task::none(),
             };
             let editor = match sample_editor {
-                Some(editor) => app.open_sample_editor_at_start(editor.on, editor.select),
+                Some(editor) => app.open_sample_editor_at_start(editor),
                 None => Task::none(),
             };
             if let Some(clip) = select_clip {
@@ -686,6 +713,15 @@ fn main() -> ExitCode {
                 if !app.select_clip(clip) {
                     eprintln!(
                         "dawsome-app: --select-clip: clip {} is not in the playlist",
+                        clip.0
+                    );
+                }
+            }
+            if let Some(clip) = clip_properties {
+                let clip = dawsome_engine::project::ClipId(clip);
+                if !app.open_clip_properties(clip) {
+                    eprintln!(
+                        "dawsome-app: --clip-properties: clip {} is no audio clip of the playlist",
                         clip.0
                     );
                 }
@@ -720,7 +756,9 @@ fn main() -> ExitCode {
             // --open-params, --open-sample-editor, --pop-out and the saved layout's popped
             // panels opened, after the main window.
             let instrument = app.sync_pop_outs();
-            let mut start = Some(Task::batch([task, extra, params, editor, instrument]));
+            let mut start = Some(Task::batch([
+                task, extra, shown, params, editor, instrument,
+            ]));
             let start = open.then(move |_| start.take().unwrap_or_else(Task::none));
             (app, start)
         },

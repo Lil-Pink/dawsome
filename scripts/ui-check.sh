@@ -222,6 +222,15 @@
 #    --settings-page music): each layout dumped and checked by tests/scripts/layout_bounds.py
 #    (no text cut short, no text over text, nothing outside the window but what scrolls). No
 #    pixel is probed: the shots are kept to look at.
+# 16c. The Meters window on F1 (--panels meters, shot alone with --screenshot-window meters) at
+#    its first size, 720 x 480, stopped with no audio device (--null-output: a thread calls the
+#    player in real time, which hands out silence): the spectrum's panel, both peak meters and
+#    the loudness bar on the meters' ground, the clip marks unlit, each readout's glass with its
+#    words and its "—", the spectrum's grid lines and its curves along the plot's foot
+#    (crates/app/src/probe/meters.rs, positions from crates/app/src/ui/meters_layout.rs); its
+#    layout dumped and checked by tests/scripts/layout_bounds.py, in Graphite and then in each
+#    other theme, the same byte for byte. Then F1 played (--play) into the same window: the
+#    spectrum's curve in the accent and its grey hold line over the floor.
 # 17. VST3 plugin windows (crates/host-vst3/tests/windows.rs, known answers gen_p29_expected.py):
 #    the test module's View class opens its editor embedded in a window of ours, resizes it
 #    from inside its own call, is held by its constraint when the window is resized, is
@@ -275,6 +284,14 @@
 #    their values, the selection's shade and its accent edges, and the foot line (positions from
 #    crates/app/src/ui/sample_editor.rs and ui/sample_view.rs). Twice, with the renderer the
 #    toolkit picks and with the software renderer forced.
+# 20c. The sample editor after Find hits (p42_drums_50 and _90: two slice markers placed by hand,
+#    the found ones hollow and dimmer, probe::sample_editor's e3) and at its least size, the
+#    sensitivity slider on a row of its own, its layout checked: nothing cut.
+# 20b. The sample editor with six slice markers (p41_at_markers_plain, --open-sample-editor
+#    channel:1) in each theme: each layout dumped and checked by layout_bounds.py and the same
+#    byte for byte as Graphite's; in Graphite each marker's handle (a disc in the accent on the
+#    ground's ring) and its dashed line probed (crates/app/src/probe/sample_editor.rs); then at
+#    the window's least size (--sample-editor-size 560x320) its layout checked, nothing cut.
 # 21. The zoom: F1 with the Library, the rack and the playlist at 100, 125, 150 and 200 %, 1920
 #    x 1080 device pixels each, with the software renderer; each shot's layout dumped
 #    (--dump-layout) and checked by tests/scripts/layout_bounds.py: the zoom asked, no text cut
@@ -359,6 +376,24 @@ cargo run -q -p dawsome-app -- --theme graphite --load tests/fixtures/p39_quanti
     --screenshot "$shot" --screenshot-after 2000 --quit-after 5000
 DAWSOME_UI_SHOT="$shot" cargo test -q -p dawsome-app -- --ignored --exact \
     probe::warp::w1_a_selected_clip_marks_its_hits --nocapture
+
+# The clip strip's tempo at the main window's least width (960 x 540 at 200 %, the software
+# renderer): gen_p44's loop read sure ("128.0 BPM · 2 bars"), its 1% long twin unsure and ten
+# seconds of silence with none, the strip opened as a double-click does (--clip-properties), in
+# Graphite and Slate. Each layout dump checked by layout_bounds.py: the open strip makes the
+# header scroll sideways rather than cut a control. The pictures are kept to look at.
+for case in loop long none; do
+    for theme in graphite slate; do
+        shot="$out_dir/t_tempo_${case}_$theme.png"
+        dump="$out_dir/t_tempo_${case}_$theme.json"
+        rm -f -- "$shot" "$dump"
+        ICED_BACKEND=tiny-skia cargo run -q -p dawsome-app -- --theme "$theme" \
+            --load "tests/fixtures/p44_clip_$case.json" --panels browser,rack,playlist \
+            --window-size 960x540 --zoom 200 --null-output --clip-properties clip:1 \
+            --screenshot "$shot" --screenshot-after 2500 --quit-after 6000 --dump-layout "$dump"
+        scripts/python.sh -I -B tests/scripts/layout_bounds.py "$dump"
+    done
+done
 
 # p38_both's clip moved to ticks 192..960 at full gain, fading in over 48000 frames and out over
 # 36000 (written beside the shots), selected and at rest: selected, a disc in the accent hangs
@@ -1145,6 +1180,30 @@ for stage in "j1_jam_prompt p36_band --show jam" \
     scripts/python.sh -I -B tests/scripts/layout_bounds.py "$dump"
 done
 
+for theme in graphite slate gilt garnet fjord; do
+    shot="$out_dir/mt1_meters_$theme.png"
+    dump="$out_dir/mt1_meters_$theme.json"
+    rm -f -- "$shot" "$dump"
+    cargo run -q -p dawsome-app -- --theme "$theme" --load tests/fixtures/f1_four_on_floor.json \
+        --null-output --midi-ports none --panels meters --screenshot-window meters \
+        --screenshot "$shot" --screenshot-after 1200 --quit-after 4000 --dump-layout "$dump"
+    scripts/python.sh -I -B tests/scripts/layout_bounds.py "$dump"
+    if [ "$theme" = graphite ]; then
+        DAWSOME_UI_SHOT="$shot" cargo test -q -p dawsome-app -- --ignored --exact \
+            probe::meters::mt1_the_meters_window_shows_its_grounds_and_its_readouts --nocapture
+    elif ! cmp -s -- "$dump" "$out_dir/mt1_meters_graphite.json"; then
+        echo "ui-check: the Meters window's layout in $theme differs from Graphite's" >&2
+        exit 1
+    fi
+done
+shot="$out_dir/mt2_meters_playing.png"
+rm -f -- "$shot"
+cargo run -q -p dawsome-app -- --theme graphite --load tests/fixtures/f1_four_on_floor.json \
+    --null-output --midi-ports none --panels meters --screenshot-window meters --play \
+    --screenshot "$shot" --screenshot-after 1200 --quit-after 4000
+DAWSOME_UI_SHOT="$shot" cargo test -q -p dawsome-app -- --ignored --exact \
+    probe::meters::mt2_the_spectrum_rises_while_f1_plays --nocapture
+
 # 21. The zoom: F1 with the Library, the rack and the playlist at 100,
 # 125, 150 and 200 %, each 1920 x 1080 device pixels (the window's own size given, which the system's pixels
 # are the zoom times), with the software renderer (its bytes follow no GPU or driver). As each
@@ -1419,6 +1478,91 @@ for backend in picked tiny-skia; do
         probe::sample_editor::e1_the_editor_draws_two_lanes_the_selection_and_its_foot_line \
         --nocapture
     no_test_window_left "the sample editor on p30_fades_stereo"
+done
+# 20b: the sample editor with six slice markers (p41_at_markers_plain), in each theme, its layout
+# dumped and checked by layout_bounds.py and the same byte for byte in every theme; the
+# markers' handles and dashed lines probed in Graphite; then at its least size, 560x320
+# (--sample-editor-size), its layout checked: the marker row's count, Clear slice markers and
+# every row above it whole.
+for theme in graphite slate gilt garnet fjord; do
+    shot="$out_dir/se2_slice_markers_$theme.png"
+    dump="$out_dir/se2_slice_markers_$theme.json"
+    rm -f -- "$shot" "$dump"
+    cargo run -q -p dawsome-app -- --theme "$theme" \
+        --load tests/fixtures/p41_at_markers_plain.json --null-output --midi-ports none \
+        --open-sample-editor channel:1 --screenshot "$shot" --screenshot-after 1500 \
+        --screenshot-window sample-editor --quit-after 3000 --dump-layout "$dump" >/dev/null
+    scripts/python.sh -I -B tests/scripts/layout_bounds.py "$dump"
+    if [ "$theme" = graphite ]; then
+        DAWSOME_UI_SHOT="$shot" cargo test -q -p dawsome-app -- --ignored --exact \
+            probe::sample_editor::e2_the_editor_draws_each_slice_marker_as_a_ringed_handle_over_a_dashed_line \
+            --nocapture
+    elif ! cmp -s -- "$dump" "$out_dir/se2_slice_markers_graphite.json"; then
+        echo "ui-check: the sample editor's layout in $theme differs from Graphite's" >&2
+        exit 1
+    fi
+    no_test_window_left "the sample editor's slice markers in $theme"
+done
+shot="$out_dir/se2_slice_markers_least.png"
+dump="$out_dir/se2_slice_markers_least.json"
+rm -f -- "$shot" "$dump"
+cargo run -q -p dawsome-app -- --theme graphite \
+    --load tests/fixtures/p41_at_markers_plain.json --null-output --midi-ports none \
+    --open-sample-editor channel:1 --sample-editor-size 560x320 --screenshot "$shot" \
+    --screenshot-after 1500 --screenshot-window sample-editor --quit-after 3000 \
+    --dump-layout "$dump" >/dev/null
+scripts/python.sh -I -B tests/scripts/layout_bounds.py "$dump"
+no_test_window_left "the sample editor at its least size"
+# 20c: the sample editor after Find hits: gen_p42's drums with two slice markers placed by hand
+# and those found at 50 and at 90 (p42_drums_50/90.json), in Graphite: the hand's handles discs in
+# the accent, the found ones hollow rings in the dimmed accent (probe::sample_editor's e3); its
+# layout checked; then at the least size, where the sensitivity slider takes a row of its own,
+# its layout checked: nothing cut.
+for case in 50 90; do
+    shot="$out_dir/se3_found_hits_$case.png"
+    dump="$out_dir/se3_found_hits_$case.json"
+    rm -f -- "$shot" "$dump"
+    cargo run -q -p dawsome-app -- --theme graphite \
+        --load "tests/fixtures/p42_drums_$case.json" --null-output --midi-ports none \
+        --open-sample-editor channel:1 --screenshot "$shot" --screenshot-after 1500 \
+        --screenshot-window sample-editor --quit-after 3000 --dump-layout "$dump" >/dev/null
+    scripts/python.sh -I -B tests/scripts/layout_bounds.py "$dump"
+    DAWSOME_UI_SHOT="$shot" cargo test -q -p dawsome-app -- --ignored --exact \
+        "probe::sample_editor::e3_found_hits_at_${case}_are_hollow_and_dimmer_than_hand_placed_markers" \
+        --nocapture
+    no_test_window_left "the sample editor's found hits at $case"
+done
+shot="$out_dir/se3_found_hits_least.png"
+dump="$out_dir/se3_found_hits_least.json"
+rm -f -- "$shot" "$dump"
+cargo run -q -p dawsome-app -- --theme graphite \
+    --load tests/fixtures/p42_drums_90.json --null-output --midi-ports none \
+    --open-sample-editor channel:1 --sample-editor-size 560x320 --screenshot "$shot" \
+    --screenshot-after 1500 --screenshot-window sample-editor --quit-after 3000 \
+    --dump-layout "$dump" >/dev/null
+scripts/python.sh -I -B tests/scripts/layout_bounds.py "$dump"
+no_test_window_left "the sample editor's found hits at its least size"
+# 20d: the sample editor on a sampler playing its slices from keys (gen_p43's p43_keys), whose
+# marker row holds Slice to keys and Play to end, at its first size (900x440) and its least
+# (560x320), in Graphite and Slate: each layout checked (nothing cut, the row wrapping onto a row
+# of its own where it must) and the same byte for byte in both themes.
+for size in 900x440 560x320; do
+    for theme in graphite slate; do
+        shot="$out_dir/se4_keyed_slices_${size}_$theme.png"
+        dump="$out_dir/se4_keyed_slices_${size}_$theme.json"
+        rm -f -- "$shot" "$dump"
+        cargo run -q -p dawsome-app -- --theme "$theme" \
+            --load tests/fixtures/p43_keys.json --null-output --midi-ports none \
+            --open-sample-editor channel:1 --sample-editor-size "$size" --screenshot "$shot" \
+            --screenshot-after 1500 --screenshot-window sample-editor --quit-after 3000 \
+            --dump-layout "$dump" >/dev/null
+        scripts/python.sh -I -B tests/scripts/layout_bounds.py "$dump"
+        if [ "$theme" = slate ] && ! cmp -s -- "$dump" "$out_dir/se4_keyed_slices_${size}_graphite.json"; then
+            echo "ui-check: the keyed-slice editor's layout in Slate differs from Graphite's" >&2
+            exit 1
+        fi
+        no_test_window_left "the sample editor on keyed slices at $size in $theme"
+    done
 done
 for test in surge_xt_opens_its_editor dexed_opens_its_editor js80p_opens_its_editor \
     dpf_3_band_eq_opens_its_editor lsp_limiter_stereo_opens_its_editor; do

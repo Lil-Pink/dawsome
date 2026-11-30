@@ -26,8 +26,8 @@ pub const USAGE: &str = "usage: dawsome-app [[--load] <project.dawsome|project.j
                    [--browser-root <dir>] [--cache-dir <dir>] [--midi-ports none|<names>]
                    [--midi-out-ports none|<names>]
                    [--screenshot <out.png> --screenshot-after <ms>
-                   [--screenshot-window main|instrument|settings|help|params|sample-editor
-                                        |jam|rack|playlist|piano-roll|mixer]
+                   [--screenshot-window main|instrument|settings|help|meters|params
+                                        |sample-editor|jam|rack|playlist|piano-roll|mixer]
                    [--screenshot-every <ms>] [--dump-layout <file.json>]]
                    [--quit-after <ms>] [--null-output] [--rehearse <events.json>]
                    [--zoom <percent>] [--theme graphite|slate|gilt|garnet|fjord]
@@ -37,18 +37,19 @@ pub const USAGE: &str = "usage: dawsome-app [[--load] <project.dawsome|project.j
                    [--open-params channel:<id>|effect:<id>] [--dump-params <file>]
                    [--play | --play-roll] [--stats]
                    [--open-adder] [--hints on|off] [--open-instrument channel:<id>]
-                   [--library-preview <set.sfz>] [--show export|edit-menu|help[:<n>]
-                          |jam|jam-window]
+                   [--library-preview <set.sfz>] [--show export|export-report|edit-menu
+                          |help[:<n>]|jam|jam-window|meters]
                    [--settings-page general|keys|theme|music] [--callouts on|off] [--scroll end]
                    [--time-signature <beats>/<note>]
                    [--pattern-time-signature <id>:<beats>/<note>]
                    [--signature-change <tick>:<beats>/<note>]...
                    [--drag-over channel:<id>] [--channel-menu channel:<id>] [--select-clip clip:<id>]
+                   [--clip-properties clip:<id>]
                    [--curve-menu automation:<id>] [--slot-menu insert:<id>,slot:<n>]
                    [--library-menu device:<port>] [--midi-monitor <port>] [--drop-monitor]
                    [--key-monitor]
                    [--open-sample-editor channel:<id>|clip:<id>
-                   [--sample-editor-select <from>-<to>]]
+                   [--sample-editor-select <from>-<to>] [--sample-editor-size <W>x<H>]]
        dawsome-app --list-instruments
        dawsome-app --list-plugin-folders
        dawsome-app --list-help
@@ -64,7 +65,8 @@ pub const USAGE: &str = "usage: dawsome-app [[--load] <project.dawsome|project.j
                    [--dump-notes-at <call>] [--cache-dir <dir>] [--save-to <project.json>]
                    [--midi-out-log <file.json>]
   --panels       the panels open at start, comma-separated: rack, playlist, piano-roll,
-                 mixer, browser (the Library), settings (the Settings window) (default rack)
+                 mixer, browser (the Library), settings (the Settings window), meters (the
+                 Meters window) (default rack)
   --pop-out      these of the stacked panels (rack, playlist, piano-roll, mixer),
                  comma-separated, open at start popped out of the main window, each in a
                  window of its own
@@ -179,12 +181,14 @@ pub const USAGE: &str = "usage: dawsome-app [[--load] <project.dawsome|project.j
                  window is open
   --screenshot-window  the window the screenshot is of: the main window (the default), the
                  instrument window --open-instrument opens, the Settings window --panels
-                 settings opens, the Help window --show help opens, the parameter window
+                 settings opens, the Help window --show help opens, the Meters window
+                 --panels meters or --show meters opens, the parameter window
                  --open-plugin opens (params), the sample editor --open-sample-editor opens, the
                  Jam window --show jam-window opens (jam), or a panel's own window --pop-out
                  opens (rack, playlist, piano-roll, mixer)
   --open-sample-editor  open this channel's sample editor at start (a headless check), or the
                  one an audio clip's double-click opens (its channel's, the clip bracketed)
+  --sample-editor-size  with --open-sample-editor: its window's size, <W>x<H> (560x320 at least)
   --sample-editor-select  with --open-sample-editor: select frames <from> to <to> of the sound
                  and show them across the window (opened on a clip, its window shows), once it
                  is loaded
@@ -194,7 +198,10 @@ pub const USAGE: &str = "usage: dawsome-app [[--load] <project.dawsome|project.j
   --show         show the export dialog (export), the Edit menu (edit-menu), the Help window
                  on its first section (help) or on section n (help:n), the Jam's prompt (jam)
                  or the Jam window opened from it, its seeds from 1 (jam-window), at start (a
-                 headless check)
+                 headless check); or, measured from an offline render of what the export
+                 dialog plays first (native sounds only, no file written, no device read), the
+                 report a WAV export of it ends on (export-report) or the Meters window
+                 (meters), which then takes nothing played live
   --settings-page  the Settings window's page at start: general, keys, theme or music (a
                  headless check)
   --time-signature  the opened project's time signature, such as 3/4 or 6/8 (1 to 24 beats
@@ -218,6 +225,8 @@ pub const USAGE: &str = "usage: dawsome-app [[--load] <project.dawsome|project.j
                  check)
   --select-clip  select this playlist clip, as a click on it does (a headless check: the Help
                  guide's picture of the link control)
+  --clip-properties  open this audio clip's settings strip, as a double-click on it does
+                 (a headless check: the strip's tempo readout)
   --curve-menu   open the playlist's curve menu on this automation's first segment handle in
                  view, as a right press there does (a headless check)
   --slot-menu    select this mixer insert and open the menu of its effect n in the chain (0
@@ -302,6 +311,8 @@ impl Extras {
 pub enum Shown {
     /// The export dialog (WAV).
     Export,
+    /// The report a WAV export ends on, measured from an offline render (`export-report`).
+    ExportReport,
     /// The Edit menu.
     EditMenu,
     /// The Help window, on this section (0 the first; `help:<n>` names n from 1).
@@ -309,6 +320,8 @@ pub enum Shown {
     /// The Jam's prompt over the main window (`jam`), or the Jam window opened from it
     /// (`jam-window`).
     Jam { window: bool },
+    /// The Meters window, fed from an offline render instead of the player (`meters`).
+    Meters,
 }
 
 impl Shown {
@@ -323,27 +336,28 @@ impl Shown {
             return Err(ArgsError::MissingValue(flag));
         }
         let value = raw.remove(at);
-        let shown = match value.as_str() {
-            "export" => Self::Export,
-            "edit-menu" => Self::EditMenu,
-            "help" => Self::Help(0),
-            "jam" => Self::Jam { window: false },
-            "jam-window" => Self::Jam { window: true },
-            _ => match value
-                .strip_prefix("help:")
-                .and_then(|n| n.parse::<usize>().ok())
-                .filter(|&n| n >= 1)
-            {
-                Some(n) => Self::Help(n - 1),
-                None => {
-                    return Err(bad_value(
+        let shown =
+            match value.as_str() {
+                "export" => Self::Export,
+                "export-report" => Self::ExportReport,
+                "edit-menu" => Self::EditMenu,
+                "help" => Self::Help(0),
+                "jam" => Self::Jam { window: false },
+                "jam-window" => Self::Jam { window: true },
+                "meters" => Self::Meters,
+                _ => match value
+                    .strip_prefix("help:")
+                    .and_then(|n| n.parse::<usize>().ok())
+                    .filter(|&n| n >= 1)
+                {
+                    Some(n) => Self::Help(n - 1),
+                    None => return Err(bad_value(
                         &flag,
-                        "export, edit-menu, help[:<n>], jam or jam-window",
+                        "export, export-report, edit-menu, help[:<n>], jam, jam-window or meters",
                         value,
-                    ))
-                }
-            },
-        };
+                    )),
+                },
+            };
         if raw.iter().any(|word| word == "--show") {
             return Err(ArgsError::Repeated(flag));
         }
@@ -351,7 +365,7 @@ impl Shown {
     }
 }
 
-/// Takes `--screenshot-window main|instrument|settings|help|params|sample-editor|<panel>` out of
+/// Takes `--screenshot-window main|instrument|settings|help|meters|params|sample-editor|<panel>` out of
 /// `raw` (a panel: a stacked one's own window), leaving the rest in their order.
 /// Why apart from [`Args`]: tests pin its screenshot request field by field.
 pub fn take_shot_window(raw: &mut Vec<String>) -> Result<Option<ShotWindow>, ArgsError> {
@@ -369,6 +383,7 @@ pub fn take_shot_window(raw: &mut Vec<String>) -> Result<Option<ShotWindow>, Arg
         "instrument" => ShotWindow::Instrument,
         "settings" => ShotWindow::Settings,
         "help" => ShotWindow::Help,
+        "meters" => ShotWindow::Meters,
         "params" => ShotWindow::Params,
         "sample-editor" => ShotWindow::SampleEditor,
         "jam" => ShotWindow::Jam,
@@ -377,8 +392,8 @@ pub fn take_shot_window(raw: &mut Vec<String>) -> Result<Option<ShotWindow>, Arg
             None => {
                 return Err(bad_value(
                     &flag,
-                    "main, instrument, settings, help, params, sample-editor, jam, rack, \
-                     playlist, piano-roll or mixer",
+                    "main, instrument, settings, help, meters, params, sample-editor, jam, \
+                     rack, playlist, piano-roll or mixer",
                     value,
                 ))
             }
@@ -533,6 +548,14 @@ pub fn take_select_clip(raw: &mut Vec<String>) -> Result<Option<u32>, ArgsError>
     })
 }
 
+/// Takes `--clip-properties clip:<id>` out of `raw`: the audio clip whose settings strip a
+/// scripted run opens, as a double-click on it does (for screenshots of the strip's tempo).
+pub fn take_clip_properties(raw: &mut Vec<String>) -> Result<Option<u32>, ArgsError> {
+    take_choice(raw, "--clip-properties", "clip:<id>", |value| {
+        value.strip_prefix("clip:")?.parse().ok()
+    })
+}
+
 /// Takes `--curve-menu automation:<id>` out of `raw`: the automation whose segment's curve menu
 /// a scripted run opens (for a screenshot of that menu at the tracks' edge).
 pub fn take_curve_menu(raw: &mut Vec<String>) -> Result<Option<u32>, ArgsError> {
@@ -580,20 +603,29 @@ pub fn take_sample_editor(raw: &mut Vec<String>) -> Result<Option<EditorAtStart>
         let (from, to) = value.split_once('-')?;
         Some((from.parse().ok()?, to.parse().ok()?))
     })?;
-    match (on, select) {
-        (None, Some(_)) => Err(ArgsError::MissingValue(
+    let size = take_choice(raw, "--sample-editor-size", "<W>x<H>", |value| {
+        parse_size("--sample-editor-size", value.to_owned()).ok()
+    })?;
+    match (on, select, size) {
+        (None, Some(_), _) => Err(ArgsError::MissingValue(
             "--open-sample-editor (--sample-editor-select selects in it)".to_owned(),
         )),
-        (on, select) => Ok(on.map(|on| EditorAtStart { on, select })),
+        (None, _, Some(_)) => Err(ArgsError::MissingValue(
+            "--open-sample-editor (--sample-editor-size sizes its window)".to_owned(),
+        )),
+        (on, select, size) => Ok(on.map(|on| EditorAtStart { on, select, size })),
     }
 }
 
 /// The sample editor a scripted run opens at start: on a channel or as a clip's double-click
 /// opens it, frames `select` selected and shown across it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EditorAtStart {
     pub on: EditorOn,
     pub select: Option<(u64, u64)>,
+    /// The window's size, in logical pixels (`--sample-editor-size`; the least it can be
+    /// made, 560x320, and up), else the size it opens at.
+    pub size: Option<Size>,
 }
 
 /// What `--open-sample-editor` opens the editor on, by id.
@@ -1186,7 +1218,7 @@ fn parse_ports(flag: &str, value: String) -> Result<Vec<String>, ArgsError> {
 
 /// `"rack,piano-roll"` → both panels open. Each name at most once; at least one.
 fn parse_panels(flag: &str, value: String) -> Result<Panels, ArgsError> {
-    let expected = "a comma-separated list of rack, playlist, piano-roll, mixer, browser and settings, each at most once";
+    let expected = "a comma-separated list of rack, playlist, piano-roll, mixer, browser, settings and meters, each at most once";
     let mut panels = Panels::NONE;
     for name in value.split(',') {
         match Panel::from_name(name) {
@@ -1464,8 +1496,8 @@ mod tests {
         );
     }
 
-    // `--show export`, `--show edit-menu` and `--show help` come out of the line; a missing,
-    // unknown or repeated value is refused.
+    // `--show export`, `export-report`, `edit-menu`, `help`, `jam`, `jam-window` and `meters`
+    // come out of the line; a missing, unknown or repeated value is refused.
     #[test]
     fn show_comes_out_of_the_line() {
         let mut line = words("--load a.json --show export --panels rack");
@@ -1487,7 +1519,7 @@ mod tests {
             Shown::take(&mut words("--show help:0")),
             Err(bad_value(
                 "--show",
-                "export, edit-menu, help[:<n>], jam or jam-window",
+                "export, export-report, edit-menu, help[:<n>], jam, jam-window or meters",
                 "help:0".to_owned()
             ))
         );
@@ -1505,10 +1537,18 @@ mod tests {
             Ok(Some(Shown::Jam { window: true }))
         );
         assert_eq!(
+            Shown::take(&mut words("--show export-report")),
+            Ok(Some(Shown::ExportReport))
+        );
+        assert_eq!(
+            Shown::take(&mut words("--show meters")),
+            Ok(Some(Shown::Meters))
+        );
+        assert_eq!(
             Shown::take(&mut words("--show menu")),
             Err(bad_value(
                 "--show",
-                "export, edit-menu, help[:<n>], jam or jam-window",
+                "export, export-report, edit-menu, help[:<n>], jam, jam-window or meters",
                 "menu".to_owned()
             ))
         );
@@ -1705,11 +1745,16 @@ mod tests {
             Ok(Some(ShotWindow::Jam))
         );
         assert_eq!(
+            take_shot_window(&mut words("--screenshot-window meters")),
+            Ok(Some(ShotWindow::Meters))
+        );
+        assert_eq!(
             take_shot_window(&mut words("--screenshot-window")),
             Err(ArgsError::MissingValue("--screenshot-window".to_owned()))
         );
         // A stacked panel names its own window, popped out; the Library, no stacked panel,
-        // has none. (Pin moved: "mixer" was the refused value before panels popped out.)
+        // has none. (Pins moved: "mixer" was the refused value before panels popped out;
+        // "meters" joined the list with the Meters window.)
         assert_eq!(
             take_shot_window(&mut words("--screenshot-window mixer")),
             Ok(Some(ShotWindow::Panel(Panel::Mixer)))
@@ -1722,8 +1767,8 @@ mod tests {
             take_shot_window(&mut words("--screenshot-window browser")),
             Err(bad_value(
                 "--screenshot-window",
-                "main, instrument, settings, help, params, sample-editor, jam, rack, \
-                 playlist, piano-roll or mixer",
+                "main, instrument, settings, help, meters, params, sample-editor, jam, \
+                 rack, playlist, piano-roll or mixer",
                 "browser".to_owned()
             ))
         );
@@ -1735,25 +1780,40 @@ mod tests {
             )),
             Ok(Some(EditorAtStart {
                 on: EditorOn::Channel(2),
-                select: Some((1000, 2000))
+                select: Some((1000, 2000)),
+                size: None
             }))
         );
         assert_eq!(
             take_sample_editor(&mut words("--open-sample-editor channel:1")),
             Ok(Some(EditorAtStart {
                 on: EditorOn::Channel(1),
-                select: None
+                select: None,
+                size: None
             }))
         );
         assert_eq!(
             take_sample_editor(&mut words("--open-sample-editor clip:3")),
             Ok(Some(EditorAtStart {
                 on: EditorOn::Clip(3),
-                select: None
+                select: None,
+                size: None
             }))
         );
         assert!(take_sample_editor(&mut words("--open-sample-editor track:1")).is_err());
         assert!(take_sample_editor(&mut words("--sample-editor-select 1-2")).is_err());
+        // Its window's size, `<W>x<H>`, beside it; alone refused.
+        assert_eq!(
+            take_sample_editor(&mut words(
+                "--open-sample-editor channel:1 --sample-editor-size 560x320"
+            )),
+            Ok(Some(EditorAtStart {
+                on: EditorOn::Channel(1),
+                select: None,
+                size: Some(Size::new(560.0, 320.0))
+            }))
+        );
+        assert!(take_sample_editor(&mut words("--sample-editor-size 560x320")).is_err());
         assert!(take_sample_editor(&mut words(
             "--open-sample-editor channel:1 --sample-editor-select 1"
         ))
@@ -1992,6 +2052,7 @@ mod tests {
                 mixer: false,
                 browser: false,
                 settings: false,
+                meters: false,
                 popped: Popped::NONE,
             }
         );
@@ -2006,6 +2067,7 @@ mod tests {
                 mixer: false,
                 browser: false,
                 settings: false,
+                meters: false,
                 popped: Popped::NONE,
             }
         );
@@ -2079,6 +2141,7 @@ mod tests {
                 mixer: false,
                 browser: false,
                 settings: false,
+                meters: false,
                 popped: Popped::NONE,
             }
         );
@@ -2102,6 +2165,7 @@ mod tests {
                 mixer: true,
                 browser: false,
                 settings: false,
+                meters: false,
                 popped: Popped::NONE,
             }
         );
@@ -2128,6 +2192,7 @@ mod tests {
                 mixer: true,
                 browser: false,
                 settings: false,
+                meters: false,
                 popped,
             }
         );

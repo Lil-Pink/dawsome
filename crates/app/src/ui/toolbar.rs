@@ -282,7 +282,7 @@ const _: () = assert!(OCTAVE_NAME > 0.0 && BUTTON_HEIGHT < TOOLBAR_HEIGHT);
 
 /// The least room the notices keep beside the panel buttons while there are notices: the panel
 /// buttons fold away before a notice would have less. Why the notices first: they say what went
-/// wrong, which is shown nowhere else, while every panel keeps its keys (1–6, F5–F10).
+/// wrong, which is shown nowhere else, while every panel keeps its keys (1–7, F5–F10).
 const NOTICE_ROOM: f32 = 48.0;
 
 /// How the column beside Record shows: its words, Notes over Audio over Capture, or in a window
@@ -1402,7 +1402,7 @@ fn panel_buttons<'a>(panels: Panels, keys: &Keys) -> Element<'a, Message> {
             Tool::Panel(panel),
         )
     };
-    let rows = Panel::ALL.chunks(PANEL_COLUMNS).map(|panels| {
+    let rows = Panel::TOOLBAR.chunks(PANEL_COLUMNS).map(|panels| {
         row(panels.iter().map(|&panel| button_of(panel)))
             .spacing(PANEL_SPACING)
             .into()
@@ -1533,7 +1533,7 @@ pub(crate) fn panel_button_rects(spread: &Spread) -> Vec<(Panel, Rectangle)> {
     };
     let top = (TOOLBAR_HEIGHT - BUTTON_HEIGHT) / 2.0;
     let width = PANEL_BUTTON_WIDTH;
-    Panel::ALL
+    Panel::TOOLBAR
         .into_iter()
         .enumerate()
         .map(|(index, panel)| {
@@ -2154,6 +2154,8 @@ impl canvas::Program<Message> for PanelIcon {
                 (8.0, 0.0, 1.0, 10.0),
                 (7.0, 4.0, 3.0, 2.0),
             ],
+            // No button on the toolbar ([`Panel::TOOLBAR`]).
+            Panel::Meters => &[],
             Panel::Settings => &[
                 (4.0, 0.0, 2.0, 2.0),
                 (4.0, 8.0, 2.0, 2.0),

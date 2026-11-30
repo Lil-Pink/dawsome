@@ -165,7 +165,12 @@ fn main() -> ExitCode {
     let job = EditJob {
         file: file.clone(),
         rate: RATE,
-        edits: SoundEdits { ops, source: None },
+        edits: SoundEdits {
+            ops,
+            source: None,
+            markers: Vec::new(),
+            found_hits: None,
+        },
         cache: Some(cache.clone()),
         stream_threshold: 30 * u64::from(RATE),
         streams: true,

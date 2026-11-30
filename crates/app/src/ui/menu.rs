@@ -84,6 +84,32 @@ pub fn row<'a>(
         .on_press_maybe(message)
 }
 
+/// A menu row as [`row`], its shortcut (`keys`, none: "") at its right end in the dim text the
+/// Edit menu names its keys in.
+pub fn keyed_row<'a>(
+    label: impl text::IntoFragment<'a>,
+    keys: impl text::IntoFragment<'a>,
+    message: Option<Message>,
+) -> Button<'a, Message> {
+    let dimmed = message.is_none();
+    let content = iced::widget::row![
+        text(label).size(size::BODY),
+        space().width(Fill),
+        text(keys)
+            .size(size::LABEL)
+            .color(style::palette().text_secondary),
+    ]
+    .spacing(16)
+    .height(Fill)
+    .align_y(Vertical::Center);
+    button(content)
+        .width(Fill)
+        .height(ROW_HEIGHT)
+        .padding([0, 10])
+        .style(style::menu_item(dimmed))
+        .on_press_maybe(message)
+}
+
 /// A menu row that is a switch: `label`, a tick at its right end while `on` (as the Record
 /// menu's switches show theirs), sending `message` when pressed.
 pub fn check_row<'a>(label: &'a str, on: bool, message: Message) -> Button<'a, Message> {

@@ -505,6 +505,8 @@ fn p30_the_edit_refuses_and_revert_moves_the_clips_back() {
         edits: SoundEdits {
             ops: vec![reverse],
             source: None,
+            markers: Vec::new(),
+            found_hits: None,
         },
     };
     assert_eq!(
@@ -518,6 +520,8 @@ fn p30_the_edit_refuses_and_revert_moves_the_clips_back() {
         edits: SoundEdits {
             ops: vec![SoundOp::Crop { from: 5, to: 5 }],
             source: None,
+            markers: Vec::new(),
+            found_hits: None,
         },
     };
     assert!(matches!(
@@ -727,9 +731,22 @@ fn p30_every_project_without_edits_keeps_its_bytes_and_version() {
             assert_eq!(rest, file_rest, "{name}");
             let written: u32 = written.parse().expect("a number");
             assert!(written <= version, "{name}: {written} above {version}");
-            let edited = project.channels.values().any(|c| !c.edits.is_empty());
-            assert_eq!(edited, written == EDITS_FORMAT_VERSION, "{name}");
-            assert_eq!(edited, version == EDITS_FORMAT_VERSION, "{name}");
+            // A list of slice markers alone is written too, at the edits' version (gen_p41's
+            // p41_marked): what decides the version is whether the list has anything to write.
+            let edited = project
+                .channels
+                .values()
+                .any(|c| !c.edits.nothing_to_write());
+            // With edits, at the edits' version, or at the higher one a fade (12) or warp
+            // markers (13) beside them need, exactly as the file says (gen_p41's at_markers
+            // cases hold slice markers beside both); without, never at the edits' version.
+            if edited {
+                assert!(written >= EDITS_FORMAT_VERSION, "{name}: {written}");
+                assert_eq!(written, version, "{name}");
+            } else {
+                assert_ne!(written, EDITS_FORMAT_VERSION, "{name}");
+                assert_ne!(version, EDITS_FORMAT_VERSION, "{name}");
+            }
             checked += 1;
         }
     }

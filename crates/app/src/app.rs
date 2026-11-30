@@ -13,6 +13,7 @@ mod automate;
 mod browse;
 mod clip_edits;
 mod clip_link;
+mod clip_tempo;
 mod controllers;
 mod desktop_drop;
 mod dividers;
@@ -33,6 +34,7 @@ mod latency;
 mod layout_dump;
 mod library;
 mod library_preview;
+mod meters_window;
 mod midi_files;
 mod midi_outs;
 mod note_preview;
@@ -316,6 +318,12 @@ pub enum Message {
     /// Ctrl+E, or the Edit menu's Split: cut clips in two, the selected ones at the song marker,
     /// else the one under the pointer ([`clip_edits`]).
     Split,
+    /// Ctrl+Shift+E, or the Edit menu's Chop at the snap: the selected audio clips cut at every
+    /// line of the playlist's snap inside them ([`clip_edits`]).
+    Chop,
+    /// The Edit menu's (or an audio clip menu's) Split at markers: the selected audio clips cut
+    /// at the slice markers of their sounds ([`clip_edits`]).
+    SplitAtMarkers,
     /// Ctrl+Shift+X, or the Edit menu's Crossfade: the two selected audio clips that overlap on
     /// one track faded across the overlap ([`clip_edits`]).
     Crossfade,
@@ -358,6 +366,7 @@ pub enum Message {
     ToggleHelp,
     /// Something the Help window reported.
     Help(crate::ui::help_window::HelpMessage),
+    Meters(crate::ui::meters_window::MetersMessage),
     /// Something the Jam's prompt, its window or Settings' Music page reported.
     Jam(crate::ui::jam::JamMessage),
     /// The system's display scale for the main window, its device pixels per the system's
@@ -757,6 +766,8 @@ pub struct App {
     settings_place: crate::settings::WindowPlace,
     /// The Help window: whether it is open, its section, its own window and its pictures.
     help: help_window::Help,
+    /// The Meters window: its own window, its place, and the master measured.
+    meters: meters_window::MetersWindow,
     /// The Jam: its prompt over the main window and its own window.
     jam: jam::Jam,
     /// The parameter window's own window, its place and size.
@@ -943,6 +954,7 @@ impl App {
         let notices = session.take_notices();
         let recent = Recent::load(host.recent_file.clone());
         let project = session.project();
+        let rate = project.sample_rate;
         let step = dawsome_engine::time::step_to_ticks(1, project.ppq);
         let tracks_size = playlist_layout::tracks_size_alone(window_size, layout::TOOLBAR_HEIGHT);
         let mut browse = browse::Browse::new(&host, None);
@@ -1064,6 +1076,12 @@ impl App {
             settings_window: None,
             settings_place,
             help: help_window::Help::new(kept(settings.help_window), crate::help::folder()),
+            meters: meters_window::MetersWindow::new(
+                kept(settings.meters_window),
+                rate,
+                settings.loudness_target(),
+                settings.spectrum_tilt(),
+            ),
             jam: jam::Jam::new(),
             params: param_window::ParamWindow::new(kept(settings.params_window)),
             panel_windows: panel_windows::PanelWindows::new(&settings, zoom),
@@ -1164,6 +1182,7 @@ impl App {
         }
         app.show_unknown_theme();
         app.show_plugin_notices();
+        app.measure_master();
         app.sync_live_inputs(true);
         let focus = app.start_plugins(&script, &script_failed);
         app.list_demo_on_first_launch();
@@ -1262,6 +1281,8 @@ impl App {
             self.settings_window_view()
         } else if self.help.window == Some(id) {
             self.help_window_view()
+        } else if self.meters.window == Some(id) {
+            self.meters_window_view()
         } else if self.jam.window == Some(id) {
             self.jam_window_view()
         } else if self.params.window == Some(id) {
@@ -1284,6 +1305,8 @@ impl App {
             self.settings_title()
         } else if self.help.window == Some(id) {
             self.help_title()
+        } else if self.meters.window == Some(id) {
+            self.meters_title()
         } else if self.jam.window == Some(id) {
             self.jam_title()
         } else if self.params.window == Some(id) {
@@ -1301,6 +1324,7 @@ impl App {
         self.instrument_window != Some(id)
             && self.settings_window != Some(id)
             && self.help.window != Some(id)
+            && self.meters.window != Some(id)
             && self.jam.window != Some(id)
             && self.params.window != Some(id)
             && self.editor.window != Some(id)
@@ -1338,6 +1362,7 @@ impl App {
         let params = self.params.window;
         let editor = self.editor.window;
         let jam = self.jam.window;
+        let meters = self.meters.window;
         match message {
             // Either window's keyboard focus: the instrument window floats above the main one
             // while the app has it. A window losing it ends the typed notes, as ever.
@@ -1401,6 +1426,15 @@ impl App {
                 if jam == Some(id) =>
             {
                 self.jam_window_message(&message);
+                None
+            }
+            Message::Windowed(id, _)
+            | Message::WindowCloseRequested(id)
+            | Message::WindowClosed(id)
+            | Message::Escape(id)
+                if meters == Some(id) =>
+            {
+                self.meters_window_message(&message);
                 None
             }
             Message::Windowed(id, change) if self.is_main_window(id) => match change {
@@ -1887,9 +1921,11 @@ impl App {
             }
             Message::Delete | Message::Duplicate => {}
             Message::Split => self.split_clips(),
+            Message::Chop => self.chop_clips(),
             Message::Crossfade => self.crossfade_clips(),
             Message::ToggleWarp => self.toggle_warp(),
             Message::QuantizeAudio => self.quantize_audio(),
+            Message::SplitAtMarkers => self.split_at_markers(),
             Message::RollKey(edit) if self.roll_has_keys() => self.note_edit(edit),
             Message::RollKey(_) => {}
             Message::NoteEdit(edit) => {
@@ -1945,6 +1981,7 @@ impl App {
             }
             Message::ToggleHelp => self.toggle_help(),
             Message::Help(message) => return self.help_message(message),
+            Message::Meters(message) => self.meters_message(message),
             Message::Jam(message) => return self.jam_message(message),
             Message::ScaleFactor(factor) => self.os_scale = factor,
             Message::Zoom(step) => return self.zoom_by(step),
@@ -1984,6 +2021,7 @@ impl App {
                     instrument: self.instrument_window,
                     settings: self.settings_window,
                     help: self.help.window,
+                    meters: self.meters.window,
                     jam: self.jam.window,
                     params: self.params.window,
                     sample_editor: self.editor.window,
@@ -2458,6 +2496,7 @@ impl App {
             redo: step("Redo", history.redo_len(), history.redo_name()),
             selected,
             split: self.panels.playlist && !self.arranger.selection.is_empty(),
+            chop: self.panels.playlist && !self.arranger.selection.is_empty(),
             crossfade: self.panels.playlist && self.arranger.selection.len() == 2,
             quantize: self.panels.playlist && !self.arranger.selection.is_empty(),
             notes: self.roll_has_keys()
@@ -2476,6 +2515,7 @@ impl App {
             Modal::Recover { file, age, .. } => dialog::recover(age, file.is_some()),
             Modal::Report { summary, groups } => dialog::report(summary, groups),
             Modal::Export(_) => dialog::export(self.export_form()?),
+            Modal::Exported(report) => dialog::exported(report),
         })
     }
 
@@ -2519,8 +2559,8 @@ impl App {
                     Panel::Playlist => self.playlist_view(),
                     Panel::PianoRoll => self.piano_roll_view(),
                     Panel::Mixer => self.mixer_view(height),
-                    Panel::Browser | Panel::Settings => {
-                        unreachable!("the Library and Settings are no stacked panels")
+                    Panel::Browser | Panel::Settings | Panel::Meters => {
+                        unreachable!("the Library, Settings and Meters are no stacked panels")
                     }
                 };
                 let view = match divider {
@@ -2638,7 +2678,7 @@ impl App {
             Panel::Mixer => self.read_meters(false),
             // The devices plugged in may have changed while the settings were closed.
             Panel::Settings => return Task::batch([self.list_outputs(), self.list_inputs()]),
-            Panel::Rack | Panel::Playlist => {}
+            Panel::Rack | Panel::Playlist | Panel::Meters => {}
         }
         Task::none()
     }
@@ -2655,12 +2695,14 @@ impl App {
             names: &self.looks.names,
             stretching: &self.looks.stretching,
             properties: self.clip_properties(),
+            tempo: self.clip_tempo(),
             browser_drag: self.browse.dragging_to_tracks(),
             armed: self.recording.track,
             follow: self.settings.follows(Panel::Playlist),
             menu_foot: self.menu_foot(Panel::Playlist),
             link: self.selection_link(),
             docked: !self.panels.popped.has(Panel::Playlist),
+            audio_menu: self.audio_menu(),
         }
         .view()
     }
@@ -2929,7 +2971,8 @@ impl App {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        let meters_moving = self.panels.mixer && self.mixer.animating(Instant::now());
+        let meters_moving =
+            (self.panels.mixer && self.mixer.animating(Instant::now())) || self.meters_moving();
         let playhead = if self.transport_on
             || self.playing
             || meters_moving
@@ -3147,6 +3190,7 @@ impl App {
         self.read_input_meter();
         self.read_live_meters();
         self.read_automation();
+        self.read_meter_records();
         if self.panels.mixer {
             self.read_meters(true);
         }
@@ -3268,6 +3312,8 @@ impl App {
     /// still has the plugins in it, which must not go with the stream.
     fn check_audio(&mut self) {
         self.show_dropped_notes();
+        // Also while nothing ticks: a note played while stopped reaches the Meters window.
+        self.read_meter_records();
         self.check_live_inputs();
         let Some(output) = &self.audio else {
             return;
@@ -3318,6 +3364,13 @@ impl App {
             }
             self.mixer.refuse(*to, message, Instant::now());
         }
+        self.after_edit(result);
+    }
+
+    /// As [`commit`](Self::commit), the step named `name` in the Edit menu's Undo and Redo.
+    fn commit_as(&mut self, edit: Edit, name: &'static str) {
+        self.finish_drag();
+        let result = self.session.apply_as(edit, name);
         self.after_edit(result);
     }
 
@@ -3645,9 +3698,23 @@ impl App {
             Some(arranger::Command::Stretch { clip, end }) => self.stretch_clip(clip, end),
             Some(arranger::Command::Slip { clip, ticks }) => self.slip_clip(clip, ticks),
             Some(arranger::Command::StretchMode { clip, mode }) => self.set_clip_mode(clip, mode),
+            Some(arranger::Command::Tempo { clip, action }) => self.tempo_action(clip, action),
             Some(arranger::Command::OpenInRoll(clip)) => return self.open_clip_in_roll(clip),
             Some(arranger::Command::EditSample(clip)) => self.open_sample_editor_on_clip(clip),
             Some(arranger::Command::Link(link)) => self.clip_link(link),
+            Some(arranger::Command::SplitAt { clip, tick }) => {
+                self.split_at(std::collections::BTreeSet::from([clip]), tick, true);
+            }
+            Some(arranger::Command::OnSelection(row)) => {
+                use crate::ui::hint::ClipRow;
+                match row {
+                    ClipRow::Chop => self.chop_clips(),
+                    ClipRow::SplitAtMarkers => self.split_at_markers(),
+                    ClipRow::Crossfade => self.crossfade_clips(),
+                    ClipRow::QuantizeAudio => self.quantize_audio(),
+                    _ => {}
+                }
+            }
             Some(arranger::Command::AddWarpMarker { clip, song, reach }) => {
                 self.add_warp_marker(clip, song, reach);
             }
@@ -3720,6 +3787,7 @@ impl App {
         self.arranger.refresh(self.session.project());
         self.mixer.refresh(self.session.project());
         self.refresh_looks();
+        self.keep_tempo_overrides();
         self.read_automation();
         self.forget_gone_plugins();
         self.show_plugin_notices();
@@ -4086,6 +4154,11 @@ impl App {
                 }) => Some((clip, fade_in, fade_out)),
                 _ => None,
             },
+            dimmed_clip_rows: self
+                .audio_menu()
+                .into_iter()
+                .filter_map(|shown| Some((shown.row, shown.why_not?)))
+                .collect(),
         }
     }
 
@@ -4207,6 +4280,10 @@ impl App {
             Some(_) => Some(self.help.place.system(zoom)),
             None => self.settings.help_window,
         };
+        let meters_place = match self.meters.window {
+            Some(_) => Some(self.meters.place.system(zoom)),
+            None => self.settings.meters_window,
+        };
         let params_place = match self.params.window {
             Some(_) => Some(self.params.place.system(zoom)),
             None => self.settings.params_window,
@@ -4221,6 +4298,7 @@ impl App {
             && self.settings.instrument_window == place
             && self.settings.settings_window == settings_place
             && self.settings.help_window == help_place
+            && self.settings.meters_window == meters_place
             && self.settings.params_window == params_place
             && self.settings.sample_editor_window == editor_place
         {
@@ -4230,6 +4308,7 @@ impl App {
         self.settings.instrument_window = place;
         self.settings.settings_window = settings_place;
         self.settings.help_window = help_place;
+        self.settings.meters_window = meters_place;
         self.settings.params_window = params_place;
         self.settings.sample_editor_window = editor_place;
         self.save_settings();
@@ -5940,7 +6019,12 @@ mod tests {
                 "a held {digit} toggles once"
             );
         }
-        assert!(shortcut(Key::Character("7"), none, false).is_none());
+        // Pin moved: 7 was free before the Meters window took it.
+        assert!(matches!(
+            shortcut(Key::Character("7"), none, false),
+            Some(Message::TogglePanel(Panel::Meters))
+        ));
+        assert!(shortcut(Key::Character("8"), none, false).is_none());
         assert!(shortcut(Key::Character("0"), none, false).is_none());
     }
 

@@ -183,7 +183,11 @@ fn juce_class_id(manufacturer: &str, plugin: &str) -> String {
 fn surge_xt_is_listed_and_one_c4_bar_sounds() {
     let binary = "Surge XT.vst3/Contents/x86_64-linux/Surge XT.so";
     let Some(surge) = test_plugins::fetched("surge/linux-x86_64-vst3", binary) else {
-        println!("skipped: Surge XT's VST3 is not fetched (scripts/fetch-surge.sh --vst3)");
+        test_plugins::skipped(
+            "surge_xt_is_listed_and_one_c4_bar_sounds",
+            "surge/linux-x86_64-vst3",
+            "Surge XT's VST3 is not fetched (scripts/fetch-surge.sh --vst3)",
+        );
         return;
     };
     let dir = temp_dir("surge");
@@ -286,7 +290,11 @@ fn lsp_plugins_lists_every_audio_class_of_its_moduleinfo() {
         .join("Contents/x86_64-linux/lsp-plugins.so")
         .is_file()
     {
-        println!("skipped: LSP Plugins' VST3 is not installed in /usr/lib/vst3");
+        test_plugins::skipped(
+            "lsp_plugins_lists_every_audio_class_of_its_moduleinfo",
+            "/usr/lib/vst3/lsp-plugins.vst3",
+            "LSP Plugins' VST3 is not installed in /usr/lib/vst3",
+        );
         return;
     }
     let want = moduleinfo_classes(module);
@@ -306,11 +314,16 @@ fn lsp_plugins_lists_every_audio_class_of_its_moduleinfo() {
 }
 
 /// A VST3 test plugin's folder (`scripts/fetch-vst3-test-plugins.sh`), when it is fetched and
-/// holds `file`.
-fn vst3_test(name: &str, file: &str) -> Option<PathBuf> {
-    let folder = test_plugins::fetched(&format!("vst3-test/{name}"), file);
+/// holds `file`; `test` says it skipped when it is not.
+fn vst3_test(test: &str, name: &str, file: &str) -> Option<PathBuf> {
+    let need = format!("vst3-test/{name}");
+    let folder = test_plugins::fetched(&need, file);
     if folder.is_none() {
-        println!("skipped: {name} is not fetched (scripts/fetch-vst3-test-plugins.sh)");
+        test_plugins::skipped(
+            test,
+            &need,
+            &format!("{name} is not fetched (scripts/fetch-vst3-test-plugins.sh)"),
+        );
     }
     folder
 }
@@ -335,7 +348,8 @@ fn dexed_and_js80p_are_listed_as_their_moduleinfo_says_and_sound() {
         ),
     ];
     for (name, bundle, binary, id) in synths {
-        let Some(folder) = vst3_test(name, &format!("{bundle}/Contents/{binary}")) else {
+        let test = "dexed_and_js80p_are_listed_as_their_moduleinfo_says_and_sound";
+        let Some(folder) = vst3_test(test, name, &format!("{bundle}/Contents/{binary}")) else {
             continue;
         };
         let want = moduleinfo_classes(&folder.join(bundle));
@@ -356,7 +370,11 @@ fn dexed_and_js80p_are_listed_as_their_moduleinfo_says_and_sound() {
 // run).
 #[test]
 fn dpf_3band_eq_renders_alike_as_clap_and_as_vst3() {
-    let Some(folder) = vst3_test("dpf", "3BandEQ.vst3/Contents/x86_64-linux/3BandEQ.so") else {
+    let Some(folder) = vst3_test(
+        "dpf_3band_eq_renders_alike_as_clap_and_as_vst3",
+        "dpf",
+        "3BandEQ.vst3/Contents/x86_64-linux/3BandEQ.so",
+    ) else {
         return;
     };
     let dir = temp_dir("dpf");

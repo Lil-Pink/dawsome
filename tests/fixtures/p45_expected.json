@@ -1,0 +1,120 @@
+{
+ "dir": "p45_formats",
+ "flac": {
+  "f16_mono_44k": {
+   "bits": 16,
+   "channels": 1,
+   "file": "f16_mono_44k.flac",
+   "frames": 4411,
+   "rate": 44100,
+   "source": "f16_mono_44k.wav",
+   "values_sha256": "b509277cc6237aae3ff08778175f6b253d894742c7cbea6f53d7c84fa58c21b7"
+  },
+  "f16_stereo_48k": {
+   "bits": 16,
+   "channels": 2,
+   "file": "f16_stereo_48k.flac",
+   "frames": 4801,
+   "rate": 48000,
+   "source": "f16_stereo_48k.wav",
+   "values_sha256": "1c9fe5aaad2e7dd498f4fdb3e6f3893d9a01913438564aafb660dfadc30904d1"
+  },
+  "f24_mono_48k": {
+   "bits": 24,
+   "channels": 1,
+   "file": "f24_mono_48k.flac",
+   "frames": 4801,
+   "rate": 48000,
+   "source": "f24_mono_48k.wav",
+   "values_sha256": "79164b1281545fdbbea870aefceac854bed66802f09def2ded3e688d897d7024"
+  },
+  "f24_stereo_44k": {
+   "bits": 24,
+   "channels": 2,
+   "file": "f24_stereo_44k.flac",
+   "frames": 4411,
+   "rate": 44100,
+   "source": "f24_stereo_44k.wav",
+   "values_sha256": "8fd57fbb929f656c1e100bcf1f502f759e842ad693b271d768695c143ac1e14b"
+  }
+ },
+ "lossy": {
+  "mp3": {
+   "audio_frames": 13,
+   "channels": 2,
+   "enc_delay": 576,
+   "enc_padding": 1063,
+   "file": "lossy.mp3",
+   "frames": 14976,
+   "offset": 1105,
+   "rate": 44100,
+   "shift_error": 0.12152099609375,
+   "silent_info_frames": 0,
+   "source": "lossy.wav",
+   "source_frames": 13337,
+   "tolerance": 0.04
+  },
+  "mp3_crc": {
+   "audio_frames": 13,
+   "channels": 2,
+   "enc_delay": 576,
+   "enc_padding": 1063,
+   "file": "crc.mp3",
+   "frames": 16128,
+   "offset": 2257,
+   "rate": 44100,
+   "shift_error": 0.12152099609375,
+   "silent_info_frames": 1152,
+   "source": "lossy.wav",
+   "source_frames": 13337,
+   "tolerance": 0.04
+  },
+  "mp3_crc_22k": {
+   "audio_frames": 9,
+   "channels": 2,
+   "enc_delay": 576,
+   "enc_padding": 608,
+   "file": "crc_22k.mp3",
+   "frames": 5760,
+   "offset": 1681,
+   "rate": 22050,
+   "shift_error": 0.12152099609375,
+   "silent_info_frames": 576,
+   "source": "lossy_22k.wav",
+   "source_frames": 4000,
+   "tolerance": 0.055
+  },
+  "vorbis": {
+   "channels": 2,
+   "file": "lossy.ogg",
+   "frames": 13440,
+   "granule_frames": 13337,
+   "offset": 0,
+   "rate": 44100,
+   "shift_error": 0.12152099609375,
+   "source": "lossy.wav",
+   "source_frames": 13337,
+   "tolerance": 0.03
+  },
+  "vorbis_cut": {
+   "channels": 2,
+   "cut_start": 4800,
+   "file": "cut.ogg",
+   "frames": 8640,
+   "offset": -4800,
+   "rate": 44100,
+   "shift_error": 0.12152099609375,
+   "source": "lossy.wav",
+   "source_frames": 13337,
+   "tolerance": 0.03
+  }
+ },
+ "refused": {
+  "f32_mono_44k": {
+   "bits": 32,
+   "file": "f32_mono_44k.flac",
+   "says": "32-bit",
+   "source": "f32_mono_44k.wav"
+  }
+ }
+}

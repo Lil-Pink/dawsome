@@ -74,11 +74,12 @@ impl App {
         Task::batch(zoom.into_iter().chain(opened))
     }
 
-    /// The first start's panels open in the stack and no other (the Settings window stays as
-    /// it is), none popped; what a panel just opened needs, for each.
+    /// The first start's panels open in the stack and no other (the Settings and Meters windows
+    /// stay as they are), none popped; what a panel just opened needs, for each.
     fn open_first_start_panels(&mut self) -> Vec<Task<Message>> {
         let first = Panels {
             settings: self.panels.settings,
+            meters: self.panels.meters,
             ..Panels::FIRST_START
         };
         let opened: Vec<Panel> = Panel::ALL

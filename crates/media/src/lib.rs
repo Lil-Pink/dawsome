@@ -21,6 +21,7 @@ pub mod set_files;
 pub mod sounds;
 pub mod stream;
 pub mod stretch;
+pub mod tempo;
 mod wav_fmt;
 pub mod write;
 
@@ -29,7 +30,8 @@ pub use paths::{
 };
 pub use peaks::Peaks;
 pub use render::{
-    frames_for_bars, overwritten_input, render, render_on_thread, render_on_thread_then, Rendered,
+    frames_for_bars, overwritten_input, render, render_on_thread, render_on_thread_then, same_file,
+    Rendered,
 };
 pub use sample::{load_channel_sample, ChannelSample, SampleNotice};
 pub use sounds::{

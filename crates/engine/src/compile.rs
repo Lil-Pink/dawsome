@@ -24,9 +24,9 @@ use crate::processor::{
     param_values, HostError, ProcessContext, Processor, ProcessorFactory, Registry,
 };
 use crate::project::{
-    loop_text, AutomationId, AutomationPoint, AutomationTarget, ChannelId, ChannelKind, Clip,
-    ClipId, ClipItem, ClipStretch, InsertId, Pattern, PatternId, ProcessorOwner, ProcessorRef,
-    Project, SoundEdits, TrackId, MAX_AUDIO_CLIPS, MAX_VOLUME,
+    declick_frames, loop_text, AutomationId, AutomationPoint, AutomationTarget, ChannelId,
+    ChannelKind, Clip, ClipId, ClipItem, ClipStretch, InsertId, Pattern, PatternId, ProcessorOwner,
+    ProcessorRef, Project, SliceMode, SoundEdits, TrackId, MAX_AUDIO_CLIPS, MAX_VOLUME,
 };
 use crate::source::{ClipSource, MemorySource, SourceSlot};
 use crate::time::{self, MeterMap, Ticks};
@@ -215,6 +215,13 @@ pub struct Compiler {
     /// Instrument sets by their .sfz file's path, so each set loads once however many channels
     /// play it, and every plan shares its zones (a sounding voice goes on across plans).
     instruments: BTreeMap<PathBuf, Instrument>,
+    /// Samplers' slices as zones ([`Instrument::slices`]), by what they are made of, so a plan
+    /// that changes none of it shares them and a slice sounding goes on across it; a moved
+    /// slice marker makes them anew. Why apart from `samples`: a list's markers are outside its
+    /// key (two lists of the same ops are one sound), but they are the slices' edges.
+    slices: BTreeMap<SlicesKey, Instrument>,
+    /// How many times slices were made into zones: what a test tells a rebuild by.
+    slices_made: u64,
     /// Where new processors come from: native factories and plugin hosts.
     registry: Registry,
     /// Every processor the player runs or is about to, by who it plays for.
@@ -255,6 +262,10 @@ struct Running {
 
 /// A sound file as a channel plays it: its path as the project writes it, and its edits.
 type SoundKey = (PathBuf, SoundEdits);
+
+/// A sampler's slices as zones are made of: its sound (path and ops), the first frame of each
+/// slice, the mode and the project's rate (which sets the fade out's length).
+type SlicesKey = (PathBuf, SoundEdits, Vec<u64>, SliceMode, u32);
 
 /// An audio clip's source as the player has it: of which file, through which edits, stretched
 /// how (its warp markers too), and whether it is only for now (the edited sound still being
@@ -332,6 +343,8 @@ impl Compiler {
             patterns: BTreeMap::new(),
             samples: BTreeMap::new(),
             instruments: BTreeMap::new(),
+            slices: BTreeMap::new(),
+            slices_made: 0,
             registry,
             running: BTreeMap::new(),
             free: slots(0..PROCESSOR_SLOTS),
@@ -399,6 +412,12 @@ impl Compiler {
     /// the new one is in, its channels play silence, as a set still loading does.
     pub fn forget_instrument(&mut self, path: &Path) {
         self.instruments.remove(path);
+    }
+
+    /// How many times a compile has made a sampler's slices into zones: once per slice table
+    /// (sound, slice edges, mode, rate) new to it, never for a plan that changes none of those.
+    pub fn slices_made(&self) -> u64 {
+        self.slices_made
     }
 
     /// Has the next compile try again every plugin that could not be created (missing, or it
@@ -503,6 +522,7 @@ impl Compiler {
             .collect();
         self.samples
             .retain(|(path, edits), _| in_use.contains(&(path.as_path(), edits)));
+        let keyed = self.keyed_slices(project, &for_now);
         let order = project.mixer.schedule().map_err(MixerError::RoutingCycle)?;
         let mut delta = self.update_processors(project, touched)?;
         self.update_sources(project, new_sources, &mut delta);
@@ -524,6 +544,14 @@ impl Compiler {
                     ),
                     // Its frames come from the player's input feed for the channel.
                     ChannelKind::Input => ChannelSound::Input,
+                    // A sampler playing its slices from keys plays them as a set's zones; a
+                    // sound still loading plays silence, as a set's does.
+                    ChannelKind::Sampler if channel.sound.slices.is_on() => {
+                        ChannelSound::Instrument(
+                            InstrumentSound::new(keyed.get(&id).cloned().unwrap_or_default())
+                                .with_shape(shape),
+                        )
+                    }
                     ChannelKind::Sampler
                     | ChannelKind::Audio
                     | ChannelKind::Plugin
@@ -654,6 +682,62 @@ impl Compiler {
             plan: Box::new(plan),
             delta,
         })
+    }
+
+    /// The zones of every sampler that plays its slices from keys, by channel, made of its
+    /// decoded (edited) sound and its slice markers ([`SoundEdits::slice_markers`]) inside it:
+    /// kept by what they are made of, so a compile that changes none of that gives the same
+    /// zones (a sounding slice goes on), made anew when a marker, an op, the mode or the rate
+    /// changes; those of a sound for now are made for this plan alone. Slice tables no channel
+    /// plays are let go.
+    fn keyed_slices(
+        &mut self,
+        project: &Project,
+        for_now: &BTreeMap<SoundKey, SampleBuffer>,
+    ) -> BTreeMap<ChannelId, Instrument> {
+        let fade = declick_frames(project.sample_rate);
+        let mut keyed = BTreeMap::new();
+        let mut used = BTreeSet::new();
+        for (&id, channel) in &project.channels {
+            if channel.kind != ChannelKind::Sampler || !channel.sound.slices.is_on() {
+                continue;
+            }
+            let sound_key = (channel.sample.clone(), channel.edits.clone());
+            let (sound, kept) = match self.samples.get(&sound_key) {
+                Some(sound) => (sound, true),
+                None => match for_now.get(&sound_key) {
+                    Some(sound) => (sound, false),
+                    None => continue,
+                },
+            };
+            let frames = sound.frames();
+            let starts = crate::edit::slices::slice_starts(&channel.edits.slice_markers(), frames);
+            let to_end = channel.sound.slices == SliceMode::ToEnd;
+            let key = (
+                channel.sample.clone(),
+                channel.edits.clone(),
+                starts,
+                channel.sound.slices,
+                project.sample_rate,
+            );
+            let zones = match self.slices.get(&key) {
+                Some(zones) => zones.clone(),
+                None => {
+                    self.slices_made += 1;
+                    let zones = Instrument::slices(sound, &key.2, to_end, fade);
+                    if kept {
+                        self.slices.insert(key.clone(), zones.clone());
+                    }
+                    zones
+                }
+            };
+            if kept {
+                used.insert(key);
+            }
+            keyed.insert(id, zones);
+        }
+        self.slices.retain(|key, _| used.contains(key));
+        keyed
     }
 
     /// The sound of `channel` (`id`), a sampler, an audio, a plugin or a synth channel: its
@@ -1394,12 +1478,6 @@ fn compile_song(
     }
 }
 
-/// The declick's length at `rate`: 2 ms in frames, rounded half up (96 at 48 kHz, 88 at
-/// 44.1 kHz).
-pub(crate) fn declick_frames(rate: u32) -> u64 {
-    (2 * u64::from(rate) + 500) / 1000
-}
-
 /// The audio clips that play, by (track, start tick) and by (track, end tick): where another
 /// clip may meet an edge. Why not a scan of every clip for each: a song holds up to
 /// [`MAX_AUDIO_CLIPS`], and every compile asks for each one's edges.
@@ -1490,11 +1568,13 @@ fn ramps(project: &Project, edges: &Edges, placed: Placed, frames: Option<u64>) 
     )
 }
 
-/// Whether no ramp from the far edges of a seam reaches it: `before`'s fade in (taken up to
-/// `declick` when its start cuts into the sound, whatever meets it there) ends before its last
-/// frame, and `after`'s fade out (likewise at its end, `frames` its sound's) starts after its
-/// first. Why: with a ramp reaching the seam one side is below full level there, so the seam
-/// must ramp too; a split there then plays near the uncut clip, not its bits.
+/// Whether no ramp from the far edges of a seam reaches across it: `before`'s fade in (taken up
+/// to `declick` when its start cuts into the sound, whatever meets it there) is at most its
+/// frames, and `after`'s fade out (likewise at its end, `frames` its sound's) at most its. Why:
+/// with a ramp reaching across the seam one side is below full level there, so the seam must
+/// ramp too; a split there then plays near the uncut clip, not its bits. A ramp exactly as long
+/// as its clip has reached full level at the seam (its last frame (N − 1)/N, the next clip's
+/// first 1, as the uncut clip plays them), so a cut at a fade's end keeps the uncut bits.
 fn far_ramps_clear(
     project: &Project,
     before: &Clip,
@@ -1533,7 +1613,7 @@ fn far_ramps_clear(
     } else {
         fade_out
     };
-    ramp_in < before_frames && ramp_out < after_frames
+    ramp_in <= before_frames && ramp_out <= after_frames
 }
 
 /// Whether audio clip `after` goes on from audio clip `before`'s end with the same sound: on the

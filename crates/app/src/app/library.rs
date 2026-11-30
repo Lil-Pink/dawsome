@@ -12,7 +12,9 @@ use std::path::{Path, PathBuf};
 
 use dawsome_engine::dsp::synth::NAME as SYNTH;
 use dawsome_engine::edit::Edit;
-use dawsome_engine::project::{stable_port_name, Channel, ChannelId, ChannelKind, SoundSource};
+use dawsome_engine::project::{
+    stable_port_name, Channel, ChannelId, ChannelKind, SliceMode, Sound, SoundSource,
+};
 use dawsome_engine::time::Ticks;
 use dawsome_host_clap::catalogue::{Offered, PluginKind};
 use std::time::{Duration, Instant};
@@ -368,7 +370,8 @@ impl App {
 
     /// Gives `channel` the sound `source`, whose name is `name`, one undo step, and selects it:
     /// what a Library sound, set or plugin let go of on its header does. It keeps its notes,
-    /// routing, mute, volume, pan, MIDI input and the sound settings the new kind takes; it takes
+    /// routing, mute, volume, pan, MIDI input and the sound settings the new kind takes (keyed
+    /// slices off: their markers were the old sound's); it takes
     /// `name` unless the user renamed it ([`App::unrenamed_name`]), which keeps the user's. The
     /// sound it plays already changes nothing (no step, and a plugin keeps its state, which a
     /// fresh instance would reset); the channel is selected all the same.
@@ -385,7 +388,12 @@ impl App {
         } else {
             shown.name.clone()
         };
-        let sound = shown.sound.kept_for(source.kind);
+        // Another sound brings no slice markers of the old one's, so keyed slices go off with
+        // it in the same step (a sampler given another file does the same, `SetChannelSample`).
+        let sound = Sound {
+            slices: SliceMode::Off,
+            ..shown.sound.kept_for(source.kind)
+        };
         self.commit(Edit::ReplaceChannelSound {
             channel,
             name,

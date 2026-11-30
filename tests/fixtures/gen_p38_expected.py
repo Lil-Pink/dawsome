@@ -19,11 +19,12 @@ The rules:
              ends there and exactly one starts, on the clip's track, and the later goes on
              with the earlier's sound: the same channel, stretch and gain, its frame offset
              off + F of the earlier; neither fade at the meeting edge set; and no ramp from
-             the far edges reaching it (the earlier's fade in, taken up to D where its start
-             cuts in, below its F; the later's fade out, likewise at its end, below its F). A
-             split away from both fades, its parts each longer than their far ramps, leaves
-             exactly that, so the parts play the uncut clip's bits; a cut inside a fade, or a
-             part shorter than its far ramp, ramps at the cut instead
+             the far edges reaching across it (the earlier's fade in, taken up to D where its
+             start cuts in, at most its F; the later's fade out, likewise at its end, at most
+             its F: a ramp exactly as long as its part has reached full level at the seam). A
+             split away from both fades, or at a fade's end, its parts each at least as long as
+             their far ramps, leaves exactly that, so the parts play the uncut clip's bits; a
+             cut inside a fade, or a part shorter than its far ramp, ramps at the cut instead
   lengths    N_in = max(fade_in, D) at a start that cuts in, else fade_in; N_out likewise with
              fade_out at the end. Why max: the clip's own fade, when longer, already ramps
   envelope   with k = n - s(start) and m = s(end) - 1 - n, the factor is
@@ -168,14 +169,15 @@ def continues(a, b, s):
 
 def far_ramps_clear(a, b, s, sound_frames, d):
     """Whether no ramp from the far edges of `a` (its start) and `b` (its end) reaches the seam
-    where they meet: a's N_in below its frames, b's N_out below its, each N the clip's fade
-    taken up to D where that far edge cuts into the sound (whatever meets it there)."""
+    where they meet: a's N_in at most its frames, b's N_out at most its (a ramp exactly as long
+    as its clip has reached full level at the seam), each N the clip's fade taken up to D where
+    that far edge cuts into the sound (whatever meets it there)."""
     frames = lambda x: s(x["start"] + x["length"]) - s(x["start"])
     n_in = a.get("fade_in", 0)
     if a.get("frame_offset", 0) > 0: n_in = max(n_in, d)
     n_out = b.get("fade_out", 0)
     if b.get("frame_offset", 0) + frames(b) < sound_frames: n_out = max(n_out, d)
-    return n_in < frames(a) and n_out < frames(b)
+    return n_in <= frames(a) and n_out <= frames(b)
 
 
 def edge_lengths(clips, c, s, sound_frames, rate, muted_tracks=()):

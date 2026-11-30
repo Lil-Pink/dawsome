@@ -104,16 +104,16 @@ fn p38_a_faded_project_is_version_12_and_a_newer_one_is_refused() {
     assert!(refused.starts_with("format_version 12 is not supported"));
     let by_12 = documents["refused_13"].as_str().expect("refused_13");
     assert!(by_12.starts_with("format_version 13 is not supported"));
-    let newer = faded.replacen(r#""format_version":12"#, r#""format_version":14"#, 1);
+    let newer = faded.replacen(r#""format_version":12"#, r#""format_version":15"#, 1);
     let error = Project::load_json(&newer).expect_err("refused");
     assert!(
-        matches!(error, LoadError::UnsupportedVersion(14)),
+        matches!(error, LoadError::UnsupportedVersion(15)),
         "{error}"
     );
     assert_eq!(
         error.to_string(),
-        "format_version 14 is not supported (this build reads versions 1, 2, 4, 5, 6, 7, 8, 9, \
-         10, 11, 12 and 13)"
+        "format_version 15 is not supported (this build reads versions 1, 2, 4, 5, 6, 7, 8, 9, \
+         10, 11, 12, 13 and 14)"
     );
 }
 

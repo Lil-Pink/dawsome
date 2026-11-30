@@ -53,7 +53,8 @@ pub fn window_settings(size: Size) -> window::Settings {
 
 /// The app's windows beside the main one, each an OS window the app opens and closes to match
 /// its state: the instrument window, the Settings window, the Help window, the parameter
-/// window, the sample editor, and a stacked panel popped out of the main window.
+/// window, the sample editor, the Jam window, the Meters window, and a stacked panel popped out
+/// of the main window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PopOut {
     Instrument,
@@ -65,6 +66,8 @@ pub enum PopOut {
     SampleEditor,
     /// The Jam window: the rolls of a pattern for the rack's instruments.
     Jam,
+    /// The Meters window: the master's loudness and peaks.
+    Meters,
     /// The rack, the playlist, the piano roll or the mixer, popped out of the stack.
     Panel(Panel),
 }
@@ -98,6 +101,7 @@ impl PopOut {
             PopOut::Params => crate::ui::param_window::WINDOW_SIZE,
             PopOut::SampleEditor => crate::ui::sample_editor::WINDOW_SIZE,
             PopOut::Jam => crate::ui::jam::WINDOW_SIZE,
+            PopOut::Meters => crate::ui::meters_layout::WINDOW_SIZE,
             PopOut::Panel(_) => PANEL_WINDOW_SIZE,
         }
     }
@@ -112,6 +116,7 @@ impl PopOut {
             PopOut::Params => crate::ui::param_window::WINDOW_MIN,
             PopOut::SampleEditor => crate::ui::sample_editor::WINDOW_MIN,
             PopOut::Jam => crate::ui::jam::WINDOW_MIN,
+            PopOut::Meters => crate::ui::meters_layout::WINDOW_MIN,
             PopOut::Panel(panel) => {
                 let width = if panel == Panel::PianoRoll {
                     ROLL_WINDOW_MIN_WIDTH

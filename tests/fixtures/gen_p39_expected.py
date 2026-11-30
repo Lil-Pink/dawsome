@@ -619,9 +619,18 @@ QUANTIZE = project("qclicks", [audio(1, 10, 374)])
 QUANTIZE_HITS, QUANTIZE_KEPT, QUANTIZE_MARKERS = quantize(QUANTIZE, 1, QCLICKS)
 
 
+ONSET_K, ONSET_FLOOR = 2.5, 1.28e-4
+
+
 def onset_frames(sides):
     """The onsets rule, restated."""
-    BLOCK, HISTORY, K, FLOOR, GAP = 128, 16, 2.5, 1.28e-4, 24
+    return [frame for frame, _, _ in onset_hits(sides)]
+
+
+def onset_hits(sides, K=ONSET_K):
+    """Each onset of the rule above with K as the rise (2.5 for the onsets here; gen_p42's
+    sensitivity moves it): its frame, its block's energy and the mean it was held to."""
+    BLOCK, HISTORY, FLOOR, GAP = 128, 16, ONSET_FLOOR, 24
     frames = list(zip(*sides))
     blocks = (len(frames) + BLOCK - 1) // BLOCK
     energy = []
@@ -638,10 +647,12 @@ def onset_frames(sides):
         before = 0.0
         for j in range(b - HISTORY, b):
             if j >= 0 and math.isfinite(energy[j]): before += energy[j]
-        if energy[b] > K * (before / HISTORY) + FLOOR:
+        mean = before / HISTORY
+        if energy[b] > K * mean + FLOOR:
             window = magnitude[b * BLOCK:(b + 2) * BLOCK]
             quarter = max(window) * 0.25
-            found.append(b * BLOCK + next(i for i, m in enumerate(window) if m >= quarter))
+            frame = b * BLOCK + next(i for i, m in enumerate(window) if m >= quarter)
+            found.append((frame, energy[b], mean))
             last = b
     return found
 

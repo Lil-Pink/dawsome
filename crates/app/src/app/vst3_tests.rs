@@ -33,8 +33,7 @@ use crate::ui::mixer_layout::Hit as MixerHit;
 use crate::ui::param_window::ParamMessage;
 use crate::ui::picker::{self as picker_view, PickerMessage, PickerTarget};
 
-#[path = "../../../../tests/support/test_plugins.rs"]
-mod test_plugins;
+use crate::test_plugins;
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures");
 const MODULE: &str = "Dawsome Test VST3.vst3";
@@ -713,9 +712,13 @@ fn an_export_enters_the_module_the_window_holds_and_leaves_it_held() {
     let _ = app.update(export(super::ExportMessage::Bars("1".into())));
     let _ = app.update(export(super::ExportMessage::Start));
     let _ = app.update(export(super::ExportMessage::Picked(Some(dir.join("sine")))));
-    let notice = app.notice.as_deref().unwrap_or_default();
-    assert!(notice.starts_with("Exported "), "{notice}");
-    assert!(!notice.contains("Missing plugin"), "{notice}");
+    let report = app.export_report().expect("the export's report");
+    assert_eq!(report.file, "sine.wav");
+    let failures = &report.failures;
+    assert!(
+        !failures.iter().any(|line| line.contains("Missing plugin")),
+        "{failures:?}"
+    );
     assert_eq!(entered(), held, "the export's own entry is left again");
     let host = host_of(&app.session, SINE).expect("its host");
     assert_eq!(host.value(SINE, 0), Some(0.5), "the window's sine is there");

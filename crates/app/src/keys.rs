@@ -31,6 +31,8 @@ pub enum Action {
     Duplicate,
     /// Clips cut in two: the selected ones at the song marker, else the one under the pointer.
     Split,
+    /// The selected audio clips cut at every line of the playlist's snap inside them.
+    Chop,
     /// Two overlapping audio clips faded across each other.
     Crossfade,
     /// Warp mode on the selected audio clip, or off.
@@ -66,12 +68,14 @@ pub enum Action {
     Open,
     Save,
     SaveAs,
+    /// A slice marker added at the sample editor's cursor, while its window has the keys.
+    SliceMarker,
 }
 
 impl Action {
     /// Every action, in the order the Keys page lists them; a chord two actions share runs the
     /// one listed first.
-    pub const ALL: [Action; 45] = [
+    pub const ALL: [Action; 48] = [
         Action::PlayStop,
         Action::ToggleMode,
         Action::ArmRecord,
@@ -83,6 +87,7 @@ impl Action {
         Action::Delete,
         Action::Duplicate,
         Action::Split,
+        Action::Chop,
         Action::Crossfade,
         Action::Warp,
         Action::QuantizeAudio,
@@ -95,6 +100,7 @@ impl Action {
         Action::Panel(Panel::Mixer),
         Action::Panel(Panel::Browser),
         Action::Panel(Panel::Settings),
+        Action::Panel(Panel::Meters),
         Action::Help,
         Action::ZoomIn,
         Action::ZoomOut,
@@ -117,6 +123,7 @@ impl Action {
         Action::Open,
         Action::Save,
         Action::SaveAs,
+        Action::SliceMarker,
     ];
 
     /// Its name in the settings file.
@@ -133,6 +140,7 @@ impl Action {
             Action::Delete => "delete",
             Action::Duplicate => "duplicate",
             Action::Split => "split",
+            Action::Chop => "chop",
             Action::Crossfade => "crossfade",
             Action::Warp => "warp",
             Action::QuantizeAudio => "quantize_audio",
@@ -155,6 +163,7 @@ impl Action {
             Action::Panel(Panel::Mixer) => "mixer",
             Action::Panel(Panel::Browser) => "library",
             Action::Panel(Panel::Settings) => "settings",
+            Action::Panel(Panel::Meters) => "meters",
             Action::Help => "help",
             Action::ZoomIn => "zoom_in",
             Action::ZoomOut => "zoom_out",
@@ -167,6 +176,7 @@ impl Action {
             Action::Open => "open",
             Action::Save => "save",
             Action::SaveAs => "save_as",
+            Action::SliceMarker => "slice_marker",
         }
     }
 
@@ -189,6 +199,7 @@ impl Action {
             Action::Delete => "Delete the selection",
             Action::Duplicate => "Duplicate the selection",
             Action::Split => "Split clips",
+            Action::Chop => "Chop at the snap",
             Action::Crossfade => "Crossfade two clips",
             Action::Warp => "Warp markers on or off",
             Action::QuantizeAudio => "Quantize audio",
@@ -218,6 +229,7 @@ impl Action {
             Action::Open => "Open\u{2026}",
             Action::Save => "Save",
             Action::SaveAs => "Save As\u{2026}",
+            Action::SliceMarker => "Add slice marker",
         }
     }
 
@@ -235,6 +247,7 @@ impl Action {
             Action::Delete => "deletes the selection",
             Action::Duplicate => "duplicates the selection",
             Action::Split => "splits the selected clips at the song marker",
+            Action::Chop => "cuts the selected audio clips at every line of the snap",
             Action::Crossfade => "fades two overlapping audio clips across each other",
             Action::Warp => "shows the selected audio clip's warp markers to add and move",
             Action::QuantizeAudio => "moves the selected audio clips' hits onto the snap",
@@ -263,6 +276,9 @@ impl Action {
             Action::Open => "opens a project",
             Action::Save => "saves",
             Action::SaveAs => "saves under a new name",
+            Action::SliceMarker => {
+                "in the sample editor: a slice marker at the cursor (Alt: not snapped to zero)"
+            }
         }
     }
 
@@ -283,6 +299,7 @@ impl Action {
             | Action::Copy
             | Action::Cut
             | Action::Paste => Scope::Roll,
+            Action::SliceMarker => Scope::SampleEditor,
             _ => Scope::Window,
         }
     }
@@ -298,7 +315,10 @@ impl Action {
     /// Whether its keys act on the sample editor while its window has the keyboard: Delete,
     /// Select all and Play / stop, on its selection and its sound.
     pub fn in_sample_editor(self) -> bool {
-        matches!(self, Action::Delete | Action::SelectAll | Action::PlayStop)
+        matches!(
+            self,
+            Action::Delete | Action::SelectAll | Action::PlayStop | Action::SliceMarker
+        )
     }
 
     /// Whether a key held down runs it again with each repeat.
@@ -340,6 +360,8 @@ impl Action {
             Action::Delete => &["Del", "Shift+Del"],
             Action::Duplicate => &["Ctrl+B", "Ctrl+D"],
             Action::Split => &["Ctrl+E"],
+            // Split's key with Shift: free in the table before it.
+            Action::Chop => &["Ctrl+Shift+E"],
             Action::Crossfade => &["Ctrl+Shift+X"],
             Action::Warp => &["Ctrl+Shift+W"],
             Action::QuantizeAudio => &["Ctrl+Shift+Q"],
@@ -367,6 +389,8 @@ impl Action {
             Action::Panel(Panel::Mixer) => &["4", "F9"],
             Action::Panel(Panel::Browser) => &["5", "F8"],
             Action::Panel(Panel::Settings) => &["6", "F10"],
+            // The next digit, free: the windows of their own after the panels.
+            Action::Panel(Panel::Meters) => &["7"],
             // F1, help in most programs; free while the keyboard plays notes.
             Action::Help => &["F1"],
             // A browser's zoom keys. Ctrl+Plus as well as Ctrl+=: where "=" takes Shift (a
@@ -383,6 +407,9 @@ impl Action {
             Action::Open => &["Ctrl+O"],
             Action::Save => &["Ctrl+S"],
             Action::SaveAs => &["Ctrl+Shift+S"],
+            // Alt+M: the marker where the cursor is, not snapped to a zero crossing (Alt frees
+            // a snap everywhere else too).
+            Action::SliceMarker => &["M", "Alt+M"],
         }
     }
 }
@@ -838,6 +865,8 @@ mod tests {
             ("Ctrl+B", Action::Duplicate),
             // Split, Ctrl+E: free in the table before it.
             ("Ctrl+E", Action::Split),
+            // Chop at the snap, Ctrl+Shift+E: free in the table before it.
+            ("Ctrl+Shift+E", Action::Chop),
             // Crossfade, Ctrl+Shift+X: free in the table before it.
             ("Ctrl+Shift+X", Action::Crossfade),
             // Warp mode, Ctrl+Shift+W, and Quantize audio, Ctrl+Shift+Q: free in the table
@@ -845,6 +874,10 @@ mod tests {
             ("Ctrl+Shift+W", Action::Warp),
             ("Ctrl+Shift+Q", Action::QuantizeAudio),
             ("Ctrl+A", Action::SelectAll),
+            // Add slice marker, M and Alt+M: the sample editor's own, so free beside the
+            // window's.
+            ("M", Action::SliceMarker),
+            ("Alt+M", Action::SliceMarker),
             ("Ctrl+L", Action::Route),
             ("Enter", Action::OpenSelected),
             ("1", Action::Panel(Panel::Rack)),
@@ -859,6 +892,7 @@ mod tests {
             ("F8", Action::Panel(Panel::Browser)),
             ("6", Action::Panel(Panel::Settings)),
             ("F10", Action::Panel(Panel::Settings)),
+            ("7", Action::Panel(Panel::Meters)),
             // F1 opens the Help window.
             ("F1", Action::Help),
             // A browser's zoom keys, Ctrl+Plus beside Ctrl+=.
