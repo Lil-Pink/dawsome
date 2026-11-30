@@ -324,29 +324,24 @@ else
     # line to this file (tests/support/test_plugins.rs's `skipped`), listed after the tests.
     skipped_tests="$(scripts/target-dir.sh)/skipped-tests.txt"
     rm -f -- "$skipped_tests"
+    # What a skipping test may lack that is on disk, taken BEFORE the tests and by looking only
+    # (skipped_tests.py --there: each folder holding the file the tests look for, by the pairs
+    # tests/support/test_plugins.rs's `fetched` is called with). Why not the fetch scripts'
+    # --if-fetched: it makes a folder from cached downloads, so asked after the tests it found a
+    # folder the tests had not seen (CI: Surge's VST3 folder, made by the check itself).
+    skip_needs_text="$(scripts/python.sh -I -B tests/scripts/skipped_tests.py --there "$(scripts/target-dir.sh)")"
+    skip_needs=()
+    if [ -n "$skip_needs_text" ]; then
+        mapfile -t skip_needs <<<"$skip_needs_text"
+    fi
     DAWSOME_SKIPPED_TESTS="$skipped_tests" stage scripts/capped.sh -- cargo test --workspace -q
 fi
-# The tests that skipped, each named with what it lacked; one that skipped while what it needs is
-# on disk fails: a fetched plugin's folder, as the fetch scripts' --if-fetched print them (the
-# same lookup install-check.sh makes), or LSP Plugins' VST3 in /usr/lib/vst3. A clone with
-# nothing fetched lists its skips and passes. Why: cargo shows no passing test's output, so a
-# plugin lookup that broke would skip every test of that plugin and pass unseen.
+# The tests that skipped, each named with what it lacked; one that skipped while what it needs
+# was on disk when the tests started fails (the snapshot above). A clone with nothing fetched
+# lists its skips and passes. Why: cargo shows no passing test's output, so a plugin lookup that
+# broke would skip every test of that plugin and pass unseen.
 check_skipped_tests() {
-    local target folders folder
-    local needs=()
-    target="$(scripts/target-dir.sh)"
-    folders="$(scripts/fetch-surge.sh --if-fetched)"
-    folders+=$'\n'"$(scripts/fetch-surge.sh --if-fetched --vst3)"
-    folders+=$'\n'"$(scripts/fetch-vst3-test-plugins.sh --if-fetched)"
-    while IFS= read -r folder; do
-        if [ -n "$folder" ]; then
-            needs+=("${folder#"$target"/}")
-        fi
-    done <<<"$folders"
-    if [ -f /usr/lib/vst3/lsp-plugins.vst3/Contents/x86_64-linux/lsp-plugins.so ]; then
-        needs+=(/usr/lib/vst3/lsp-plugins.vst3)
-    fi
-    scripts/python.sh -I -B tests/scripts/skipped_tests.py "$skipped_tests" "${needs[@]}"
+    scripts/python.sh -I -B tests/scripts/skipped_tests.py "$skipped_tests" "${skip_needs[@]}"
 }
 full_only check_skipped_tests
 # `dawsome render --report` (the program the tests just built) against the generator's own

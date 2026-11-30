@@ -49,7 +49,9 @@ pub fn test_plugins_vst3() -> PathBuf {
 /// `scripts/fetch-surge.sh --vst3`; the VST3 test plugins' `vst3-test/<name>`, from
 /// `scripts/fetch-vst3-test-plugins.sh`). `None` when it is not fetched: the test that wants it
 /// says so ([`skipped`], its need this `folder`) and passes, as the install check does for the
-/// bundled plugin.
+/// bundled plugin. scripts/check.sh decides what is fetched by the same rule before the tests
+/// run, from the pairs in tests/scripts/skipped_tests.py's `FETCHED`: a call with a new folder
+/// or file changes that table too.
 // Not every test crate that includes this module plays real plugins.
 #[allow(dead_code)]
 pub fn fetched(folder: &str, file: &str) -> Option<PathBuf> {
