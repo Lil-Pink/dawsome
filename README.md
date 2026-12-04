@@ -27,6 +27,7 @@ Some of the features that I think are kinda nice:
 - **Drag and drop audio clip imports and audio clip/sample editing.** Drag a sound file from your file manager straight onto a track. Trim it, stretch it to fit, pitch it, and open it in the sample editor to crop, fade, reverse or normalize it, without touching the original file. (Finer adjustments and sample tuning will be added in the future.)
   
 - **Recording in loops.** Hit record in Pattern mode and your notes land in the pattern as it loops. In Song mode a take grows as you play, if you feel like recording in one take. And if you were just noodling and played something good, Capture (Ctrl+Shift+R) turns the last 30 seconds into notes after the fact.
+- **Piano roll helpers.** Chord, arpeggiate, strum, and a preset browser for plugin patches.
 - **Swing.** Each pattern gets its own swing knob at the top of the channel rack, from straight (50%) up to 75%, and it nudges every second 16th note late for that shuffle feel. What you hear is what you export, WAV, stems and MIDI files included. Quantize in the piano roll has a swing setting too, and it previews where your notes will land before you commit (the originals stay as faint ghosts until you hit Quantize).
 - **Time signatures.** 4/4 isn't the only option anymore: set 3/4, 6/8, 7/8, 12/8 or anything up to 24 beats right next to the tempo, give a single pattern a signature of its own, or change the signature partway through the song from the playlist's ruler. The step grid, the piano roll and playlist grids, the metronome and the count-in all follow it, and MIDI and DAWproject exports carry the changes over.
 - **A mixer.** Right-click a channel, pick "Mixer insert…", and it gets its own strip with a three-band EQ, delay, reverb, a compressor and a saturator ready to go. Its slots also take a filter, distortion, chorus, flanger, phaser, gate and stereo width (thirteen built-in effects in all, counting the limiter on the master).
@@ -57,7 +58,7 @@ Compared to the paid DAWs, Dawsome still lacks: loops that follow the song's tem
 
 Roughly in the order I plan to add these features:
 
-1. **Piano roll helpers.** Chord, arpeggiate, strum, and a preset browser for plugin patches.
+1. 
 2. **Loops that follow the song**, so a dropped loop fits the tempo on its own and keeps up when you change it.
 3. **Finer, precision sample editing.**
 4. **Take comping.**
