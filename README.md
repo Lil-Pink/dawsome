@@ -58,12 +58,11 @@ Compared to the paid DAWs, Dawsome still lacks: loops that follow the song's tem
 
 Roughly in the order I plan to add these features:
 
-1. 
-2. **Loops that follow the song**, so a dropped loop fits the tempo on its own and keeps up when you change it.
-3. **Finer, precision sample editing.**
-4. **Take comping.**
-5. **A clip launcher** for playing live.
-6. **macOS**, if I get my hands on a Mac or receive outside help.
+1. **Loops that follow the song**, so a dropped loop fits the tempo on its own and keeps up when you change it.
+2. **Finer, precision sample editing.**
+3. **Take comping.**
+4. **A clip launcher** for playing live.
+5. **macOS**, if I get my hands on a Mac or receive outside help.
 
 `CONTRIBUTING.md` has the build and the one check command that runs everything. [docs/architecture.md](docs/architecture.md) maps the code: what each crate owns, which crates depend on which, and what each library is for. Effects would be nice first contributions (an effect is one type implementing one trait, and there are two Airwindows ports to copy from) and anything on the list above. If you find a bug, one line with what you did, what you expected, and what happened is plenty.
 
