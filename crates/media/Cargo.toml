@@ -31,7 +31,7 @@ signalsmith-stretch = "=0.1.3"
 mp3lame-encoder = "0.3.0"
 # The per-user cache folder converted and stretched clips are kept in: XDG on Linux, AppData on
 # Windows.
-dirs = "6"
+dirs = "7"
 # A CLAP instrument's saved state, stored in the project as standard padded base64, goes into a
 # DAWproject package as its bytes. The plugin host already decodes it with this crate.
 base64 = "0.23"
