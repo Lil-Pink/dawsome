@@ -1,6 +1,6 @@
 # Dawsome
 
-The reference for Dawsome 0.1.9: every panel, gesture and setting. The README is the short introduction.
+The reference for Dawsome 0.1.92: every panel, gesture and setting. The README is the short introduction.
 
 Dawsome is a pattern-based digital audio workstation for Linux and Windows. Program beats in the
 channel rack, write melodies in the piano roll, arrange patterns, audio and automation in the

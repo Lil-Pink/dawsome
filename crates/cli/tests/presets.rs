@@ -418,12 +418,27 @@ fn a_second_child_reads_what_the_first_was_refused() {
         serde_json::from_str(&run(presets_command(&dir, &plugins, SINE).arg("--json")))
             .expect("JSON");
     let flaky = &answers["flaky"];
-    let folder = json_inside(&plugins.join("dawsome_test_presets"));
-    let errors: Value =
-        serde_json::from_str(&flaky["errors"].to_string().replace("$PRESETS", &folder))
-            .expect("errors");
+    let folder = plugins.join("dawsome_test_presets");
+    // The generator writes `/` below the folder; a child names a file as the system joins it
+    // (`\` on Windows), the path the first child printed and the second was handed.
+    let errors: Vec<Value> = flaky["errors"]
+        .as_array()
+        .expect("errors")
+        .iter()
+        .map(|error| {
+            let below = text(&error["path"])
+                .strip_prefix("$PRESETS/")
+                .expect("a file below the folder");
+            let path = below
+                .split('/')
+                .fold(folder.clone(), |path, name| path.join(name));
+            let mut error = error.clone();
+            error["path"] = Value::from(path.to_str().expect("UTF-8 path"));
+            error
+        })
+        .collect();
     assert_eq!(json["failed"], flaky["failed"]);
-    assert_eq!(json["errors"], errors);
+    assert_eq!(json["errors"], Value::from(errors));
 }
 
 // Surge XT, the bundled plugin, when fetched: every factory patch on disk is listed under its
