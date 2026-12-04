@@ -1,0 +1,1005 @@
+{
+ "flaky": {
+  "errors": [
+   {
+    "message": "not a test preset",
+    "path": "$PRESETS/Pads/Broken.otp"
+   }
+  ],
+  "failed": 1,
+  "file": "dawsome_test_flaky_presets.clap",
+  "first_errors": [
+   {
+    "message": "busy",
+    "path": "$PRESETS/Leads/Bright.otp"
+   },
+   {
+    "message": "not a test preset",
+    "path": "$PRESETS/Pads/Broken.otp"
+   }
+  ],
+  "refused": "Leads/Bright.otp",
+  "retry_args": [
+   "--only",
+   "$PRESETS/Leads/Bright.otp",
+   "--only",
+   "$PRESETS/Pads/Broken.otp"
+  ]
+ },
+ "fnv": {
+  "": "cbf29ce484222325",
+  "/a/b.clap": "8fb0ec05f2158ab8",
+  "a": "af63dc4c8601ec8c",
+  "µ": "0ac57f07b71b0490"
+ },
+ "index_file": "{\"version\":1,\"file\":\"$PLUGIN\",\"size\":$SIZE,\"mtime\":$MTIME,\"status\":\"ok\",\"reason\":null,\"skipped\":$SKIPPED,\"failed\":1,\"errors\":[{\"path\":\"$PRESETS/Pads/Broken.otp\",\"message\":\"not a test preset\"}],\"more\":0,\"locations\":[{\"provider\":\"org.dawsome.test.presets\",\"name\":\"Dawsome Test Presets\",\"kind\":\"file\",\"path\":\"$PRESETS\",\"flags\":1,\"extensions\":[\"otp\"],\"walk\":\"0415c3dbf37b2505\"},{\"provider\":\"org.dawsome.test.presets\",\"name\":\"Built-in\",\"kind\":\"plugin\",\"path\":null,\"flags\":1,\"extensions\":[\"otp\"]}],\"presets\":[{\"name\":\"Low\",\"kind\":\"file\",\"path\":\"$PRESETS/Basses/Low.otp\",\"key\":null,\"plugins\":[\"clap:org.dawsome.test.sine\"],\"category\":\"Basses\",\"creators\":[\"Dawsome\"],\"features\":[\"test\"],\"flags\":1},{\"name\":\"Lower\",\"kind\":\"file\",\"path\":\"$PRESETS/Basses/Lower.otp\",\"key\":null,\"plugins\":[\"clap:org.dawsome.test.sine\"],\"category\":\"Basses\",\"creators\":[\"Dawsome\"],\"features\":[\"test\"],\"flags\":1},{\"name\":\"Minus 6 dB\",\"kind\":\"file\",\"path\":\"$PRESETS/Gain/Minus 6 dB.otp\",\"key\":null,\"plugins\":[\"clap:org.dawsome.test.gain\"],\"category\":\"Gain\",\"creators\":[\"Dawsome\"],\"features\":[\"test\"],\"flags\":1},{\"name\":\"Bright\",\"kind\":\"file\",\"path\":\"$PRESETS/Leads/Bright.otp\",\"key\":null,\"plugins\":[\"clap:org.dawsome.test.sine\"],\"category\":\"Leads\",\"creators\":[\"Dawsome\"],\"features\":[\"test\"],\"flags\":1},{\"name\":\"Messy\",\"kind\":\"file\",\"path\":\"$PRESETS/Leads/Messy.otp\",\"key\":null,\"plugins\":[\"clap:org.dawsome.test.sine\"],\"category\":\"Leads\",\"creators\":[\"Dawsome\"],\"features\":[\"test\"],\"flags\":1},{\"name\":\"Deep\",\"kind\":\"file\",\"path\":\"$PRESETS/Leads/Sub/Deep.otp\",\"key\":null,\"plugins\":[\"clap:org.dawsome.test.sine\"],\"category\":\"Leads/Sub\",\"creators\":[\"Dawsome\"],\"features\":[\"test\"],\"flags\":1},{\"name\":\"Messy\",\"kind\":\"file\",\"path\":\"$PRESETS/Pads/Messy.otp\",\"key\":null,\"plugins\":[\"clap:org.dawsome.test.sine\"],\"category\":\"Pads\",\"creators\":[\"Dawsome\"],\"features\":[\"test\"],\"flags\":1},{\"name\":\"µ Pad\",\"kind\":\"file\",\"path\":\"$PRESETS/Pads/µ Pad.otp\",\"key\":null,\"plugins\":[\"clap:org.dawsome.test.sine\"],\"category\":\"Pads\",\"creators\":[\"Dawsome\"],\"features\":[\"test\"],\"flags\":1},{\"name\":\"Init\",\"kind\":\"plugin\",\"path\":null,\"key\":\"init\",\"plugins\":[\"clap:org.dawsome.test.sine\",\"clap:org.dawsome.test.gain\"],\"category\":\"Built-in\",\"creators\":[\"Dawsome\"],\"features\":[\"test\"],\"flags\":1},{\"name\":\"Half\",\"kind\":\"plugin\",\"path\":null,\"key\":\"half\",\"plugins\":[\"clap:org.dawsome.test.sine\"],\"category\":\"Built-in\",\"creators\":[\"Dawsome\"],\"features\":[\"test\"],\"flags\":1},{\"name\":\"Silent\",\"kind\":\"plugin\",\"path\":null,\"key\":\"silent\",\"plugins\":[\"clap:org.dawsome.test.sine\"],\"category\":\"Built-in\",\"creators\":[\"Dawsome\"],\"features\":[\"test\"],\"flags\":9},{\"name\":\"Later\",\"kind\":\"plugin\",\"path\":null,\"key\":\"later\",\"plugins\":[\"clap:org.dawsome.test.sine\"],\"category\":\"Built-in\",\"creators\":[\"Dawsome\"],\"features\":[\"test\"],\"flags\":1},{\"name\":\"Shared\",\"kind\":\"plugin\",\"path\":null,\"key\":\"shared\",\"plugins\":[],\"category\":\"Built-in\",\"creators\":[\"Dawsome\"],\"features\":[\"test\"],\"flags\":1}]}\n",
+ "json_rows": {
+  "sine": [
+   [
+    "Basses",
+    "Low"
+   ],
+   [
+    "Basses",
+    "Lower"
+   ],
+   [
+    "Built-in",
+    "Half"
+   ],
+   [
+    "Built-in",
+    "Init"
+   ],
+   [
+    "Built-in",
+    "Later"
+   ],
+   [
+    "Built-in",
+    "Shared"
+   ],
+   [
+    "Built-in",
+    "Silent"
+   ],
+   [
+    "Leads",
+    "Bright"
+   ],
+   [
+    "Leads",
+    "Messy"
+   ],
+   [
+    "Leads/Sub",
+    "Deep"
+   ],
+   [
+    "Pads",
+    "Messy"
+   ],
+   [
+    "Pads",
+    "µ Pad"
+   ]
+  ]
+ },
+ "limits": {
+  "max_folders": 64,
+  "only_flag": "--only",
+  "too_big": "too big",
+  "walk_entries": 40000,
+  "walk_time_s": 2
+ },
+ "lists": {
+  "gain": "Built-in\n  Init\n  Shared\nGain\n  Minus 6 dB\n3 presets · 1 preset file could not be read\n",
+  "gain_skipped": "Built-in\n  Init\n  Shared\nGain\n  Minus 6 dB\n3 presets · 1 preset file could not be read · 1 preset file skipped: the name is not UTF-8\n",
+  "sine": "Basses\n  Low\n  Lower\nBuilt-in\n  Half\n  Init\n  Later\n  Shared\n  Silent\nLeads\n  Bright\n  Messy\nLeads › Sub\n  Deep\nPads\n  Messy\n  µ Pad\n12 presets · 1 preset file could not be read\n",
+  "sine_skipped": "Basses\n  Low\n  Lower\nBuilt-in\n  Half\n  Init\n  Later\n  Shared\n  Silent\nLeads\n  Bright\n  Messy\nLeads › Sub\n  Deep\nPads\n  Messy\n  µ Pad\n12 presets · 1 preset file could not be read · 1 preset file skipped: the name is not UTF-8\n"
+ },
+ "loads": {
+  "L1": {
+   "after": [
+    "T1RQMQAAAAAAAOA/"
+   ],
+   "before": null,
+   "project": "p47_sine.json",
+   "slot": "channel:1",
+   "steps": [
+    [
+     "Built-in",
+     "Half"
+    ]
+   ]
+  },
+  "L10": {
+   "after": [
+    "T1RQMQAAAAAAAOA/",
+    "T1RQMQAAAAAAANA/"
+   ],
+   "before": null,
+   "project": "p47_sine.json",
+   "slot": "channel:1",
+   "steps": [
+    [
+     "Built-in",
+     "Half"
+    ],
+    [
+     "Basses",
+     "Low"
+    ]
+   ]
+  },
+  "L2": {
+   "after": [
+    "T1RQMQAAAAAAANA/"
+   ],
+   "before": null,
+   "project": "p47_sine.json",
+   "slot": "channel:1",
+   "steps": [
+    [
+     "Basses",
+     "Low"
+    ]
+   ]
+  },
+  "L3": {
+   "after": [
+    "T1RQMQAAAAAAANQ/"
+   ],
+   "before": null,
+   "late": true,
+   "notice": "“Later” has not loaded yet: some plugins load a preset only while audio plays",
+   "project": "p47_sine.json",
+   "slot": "channel:1",
+   "steps": [
+    [
+     "Built-in",
+     "Later"
+    ]
+   ]
+  },
+  "L3_playing": {
+   "after": [
+    "T1RQMQAAAAAAANQ/"
+   ],
+   "before": null,
+   "late": true,
+   "playing": true,
+   "project": "p47_sine.json",
+   "slot": "channel:1",
+   "steps": [
+    [
+     "Built-in",
+     "Later"
+    ]
+   ]
+  },
+  "L4": {
+   "after": [
+    "T1RQMQAAAAAAAPA/"
+   ],
+   "before": "T1RQMQAAAAAAAPA/",
+   "project": "p47_sine_one.json",
+   "slot": "channel:1",
+   "steps": [
+    [
+     "Built-in",
+     "Init"
+    ]
+   ]
+  },
+  "L5": {
+   "after": [
+    "T1RQMQAAAAAAAOA/"
+   ],
+   "before": null,
+   "project": "p47_gain.json",
+   "slot": "effect:1",
+   "steps": [
+    [
+     "Gain",
+     "Minus 6 dB"
+    ]
+   ]
+  },
+  "L6": {
+   "after": [
+    null
+   ],
+   "before": null,
+   "deleted": "Basses/Low.otp",
+   "notice": "Could not load “Low”: cannot read Low",
+   "project": "p47_sine.json",
+   "slot": "channel:1",
+   "steps": [
+    [
+     "Basses",
+     "Low"
+    ]
+   ]
+  },
+  "door": {
+   "frames": 96000,
+   "pick": "channel:1:Basses/Low",
+   "probes": {
+    "0": 0.0,
+    "12345": 0.13062463700771332,
+    "29999": 0.24958544969558716,
+    "30000": 0.0,
+    "5999": 0.0,
+    "6000": 0.25,
+    "6001": 0.24958544969558716,
+    "6100": 0.21650634706020355,
+    "95999": 0.0
+   },
+   "project": "p47_sine.json",
+   "state": "T1RQMQAAAAAAANA/"
+  },
+  "door_effect": {
+   "frames": 96000,
+   "pick": "effect:1:Gain/Minus 6 dB",
+   "probes": {
+    "0": 0.0,
+    "12345": 0.26124927401542664,
+    "29999": 0.4991708993911743,
+    "30000": 0.0,
+    "5999": 0.0,
+    "6000": 0.5,
+    "6001": 0.4991708993911743,
+    "6100": 0.4330126941204071,
+    "95999": 0.0
+   },
+   "project": "p47_gain.json",
+   "state": "T1RQMQAAAAAAAOA/"
+  },
+  "door_later": {
+   "pick": "channel:1:Built-in/Later",
+   "project": "p47_sine.json",
+   "warning": "“Later” has not loaded yet: some plugins load a preset only while audio plays"
+  },
+  "effect": {
+   "after": [
+    "T1RQMQAAAAAAAPA/"
+   ],
+   "before": "T1RQMQAAAAAAAOA/",
+   "project": "p7_fx.json",
+   "slot": "effect:1",
+   "steps": [
+    [
+     "Built-in",
+     "Init"
+    ]
+   ]
+  },
+  "playing": {
+   "after": [
+    "T1RQMQAAAAAAAOA/"
+   ],
+   "before": null,
+   "playing": true,
+   "project": "p47_sine.json",
+   "slot": "channel:1",
+   "steps": [
+    [
+     "Built-in",
+     "Half"
+    ]
+   ]
+  },
+  "unheard": {
+   "after": "T1RQMQAAAAAAALA/",
+   "before": null,
+   "key": "unheard",
+   "project": "p47_sine.json",
+   "slot": "channel:1"
+  },
+  "warned": {
+   "after": "T1RQMQAAAAAAAOw/",
+   "before": null,
+   "key": "warned",
+   "name": "Warned",
+   "notice": "“Warned” loaded with a problem: some samples are missing",
+   "project": "p47_sine.json",
+   "slot": "channel:1"
+  }
+ },
+ "many": {
+  "batch_lines": 801,
+  "first_row": "Preset 00001",
+  "footer": "20,000 presets listed · 1 more not listed",
+  "kept": 20000,
+  "last_batch": 1,
+  "last_row": "Preset 20000",
+  "list_lines": 20002,
+  "list_sha256": "45e71cb8fa1718e859f7b95e4a30d80d2713df1b8815a8d2f8cab6465af179c4",
+  "more": 1,
+  "presets": 20001
+ },
+ "mtime_ns": 1700000000123456700,
+ "page": {
+  "dump_later": "Basses\n  Low\n  Lower\nBuilt-in\n  Half\n  Init\n  Later\n  Shared\n  Silent\nLeads\n  Bright\n  Messy\nLeads › Sub\n  Deep\nPads\n  Messy\n  µ Pad\n12 presets · 1 preset file could not be read\nmarked: Built-in/Later\nundo: 0\nnotice: “Later” has not loaded yet: some plugins load a preset only while audio plays\n",
+  "dump_low": "Basses\n  Low\n  Lower\nBuilt-in\n  Half\n  Init\n  Later\n  Shared\n  Silent\nLeads\n  Bright\n  Messy\nLeads › Sub\n  Deep\nPads\n  Messy\n  µ Pad\n12 presets · 1 preset file could not be read\nmarked: Basses/Low\nundo: 1\nnotice: none\n",
+  "dump_mess": "Leads\n  Messy\nPads\n  Messy\n2 of 12 presets · 1 preset file could not be read\nmarked: Basses/Low\nundo: 1\nnotice: none\n",
+  "dump_zzz": "No preset matches “zzz”.\n0 of 12 presets · 1 preset file could not be read\nmarked: none\nundo: 0\nnotice: none\n",
+  "filters": {
+   "": [
+    [
+     "Basses",
+     "Low"
+    ],
+    [
+     "Basses",
+     "Lower"
+    ],
+    [
+     "Built-in",
+     "Half"
+    ],
+    [
+     "Built-in",
+     "Init"
+    ],
+    [
+     "Built-in",
+     "Later"
+    ],
+    [
+     "Built-in",
+     "Shared"
+    ],
+    [
+     "Built-in",
+     "Silent"
+    ],
+    [
+     "Leads",
+     "Bright"
+    ],
+    [
+     "Leads",
+     "Messy"
+    ],
+    [
+     "Leads/Sub",
+     "Deep"
+    ],
+    [
+     "Pads",
+     "Messy"
+    ],
+    [
+     "Pads",
+     "µ Pad"
+    ]
+   ],
+   "BASS": [
+    [
+     "Basses",
+     "Low"
+    ],
+    [
+     "Basses",
+     "Lower"
+    ]
+   ],
+   "leads sub": [
+    [
+     "Leads/Sub",
+     "Deep"
+    ]
+   ],
+   "mess": [
+    [
+     "Leads",
+     "Messy"
+    ],
+    [
+     "Pads",
+     "Messy"
+    ]
+   ],
+   "zzz": [],
+   "µ": [
+    [
+     "Pads",
+     "µ Pad"
+    ]
+   ]
+  },
+  "no_match": "No preset matches “zzz”."
+ },
+ "presets_child": {
+  "lines": [
+   "dawsome-preset-batch [{\"name\":\"Low\",\"kind\":\"file\",\"path\":\"$PRESETS/Basses/Low.otp\",\"key\":null,\"plugins\":[\"clap:org.dawsome.test.sine\"],\"category\":\"Basses\",\"creators\":[\"Dawsome\"],\"features\":[\"test\"],\"flags\":1},{\"name\":\"Lower\",\"kind\":\"file\",\"path\":\"$PRESETS/Basses/Lower.otp\",\"key\":null,\"plugins\":[\"clap:org.dawsome.test.sine\"],\"category\":\"Basses\",\"creators\":[\"Dawsome\"],\"features\":[\"test\"],\"flags\":1},{\"name\":\"Minus 6 dB\",\"kind\":\"file\",\"path\":\"$PRESETS/Gain/Minus 6 dB.otp\",\"key\":null,\"plugins\":[\"clap:org.dawsome.test.gain\"],\"category\":\"Gain\",\"creators\":[\"Dawsome\"],\"features\":[\"test\"],\"flags\":1},{\"name\":\"Bright\",\"kind\":\"file\",\"path\":\"$PRESETS/Leads/Bright.otp\",\"key\":null,\"plugins\":[\"clap:org.dawsome.test.sine\"],\"category\":\"Leads\",\"creators\":[\"Dawsome\"],\"features\":[\"test\"],\"flags\":1},{\"name\":\"Messy\",\"kind\":\"file\",\"path\":\"$PRESETS/Leads/Messy.otp\",\"key\":null,\"plugins\":[\"clap:org.dawsome.test.sine\"],\"category\":\"Leads\",\"creators\":[\"Dawsome\"],\"features\":[\"test\"],\"flags\":1},{\"name\":\"Deep\",\"kind\":\"file\",\"path\":\"$PRESETS/Leads/Sub/Deep.otp\",\"key\":null,\"plugins\":[\"clap:org.dawsome.test.sine\"],\"category\":\"Leads/Sub\",\"creators\":[\"Dawsome\"],\"features\":[\"test\"],\"flags\":1},{\"name\":\"Messy\",\"kind\":\"file\",\"path\":\"$PRESETS/Pads/Messy.otp\",\"key\":null,\"plugins\":[\"clap:org.dawsome.test.sine\"],\"category\":\"Pads\",\"creators\":[\"Dawsome\"],\"features\":[\"test\"],\"flags\":1},{\"name\":\"µ Pad\",\"kind\":\"file\",\"path\":\"$PRESETS/Pads/µ Pad.otp\",\"key\":null,\"plugins\":[\"clap:org.dawsome.test.sine\"],\"category\":\"Pads\",\"creators\":[\"Dawsome\"],\"features\":[\"test\"],\"flags\":1},{\"name\":\"Init\",\"kind\":\"plugin\",\"path\":null,\"key\":\"init\",\"plugins\":[\"clap:org.dawsome.test.sine\",\"clap:org.dawsome.test.gain\"],\"category\":\"Built-in\",\"creators\":[\"Dawsome\"],\"features\":[\"test\"],\"flags\":1},{\"name\":\"Half\",\"kind\":\"plugin\",\"path\":null,\"key\":\"half\",\"plugins\":[\"clap:org.dawsome.test.sine\"],\"category\":\"Built-in\",\"creators\":[\"Dawsome\"],\"features\":[\"test\"],\"flags\":1},{\"name\":\"Silent\",\"kind\":\"plugin\",\"path\":null,\"key\":\"silent\",\"plugins\":[\"clap:org.dawsome.test.sine\"],\"category\":\"Built-in\",\"creators\":[\"Dawsome\"],\"features\":[\"test\"],\"flags\":9},{\"name\":\"Later\",\"kind\":\"plugin\",\"path\":null,\"key\":\"later\",\"plugins\":[\"clap:org.dawsome.test.sine\"],\"category\":\"Built-in\",\"creators\":[\"Dawsome\"],\"features\":[\"test\"],\"flags\":1},{\"name\":\"Shared\",\"kind\":\"plugin\",\"path\":null,\"key\":\"shared\",\"plugins\":[],\"category\":\"Built-in\",\"creators\":[\"Dawsome\"],\"features\":[\"test\"],\"flags\":1}]",
+   "dawsome-preset-result {\"skipped\":$SKIPPED,\"failed\":1,\"errors\":[{\"path\":\"$PRESETS/Pads/Broken.otp\",\"message\":\"not a test preset\"}],\"locations\":[{\"provider\":\"org.dawsome.test.presets\",\"name\":\"Dawsome Test Presets\",\"kind\":\"file\",\"path\":\"$PRESETS\",\"flags\":1,\"extensions\":[\"otp\"]},{\"provider\":\"org.dawsome.test.presets\",\"name\":\"Built-in\",\"kind\":\"plugin\",\"path\":null,\"flags\":1,\"extensions\":[\"otp\"]}]}"
+  ]
+ },
+ "shell": {
+  "alive": {
+   "batches": 120,
+   "every_s": 0.1,
+   "kept": 3000,
+   "status": "ok"
+  },
+  "at_cap": {
+   "batches": 800,
+   "footer": "20,000 presets",
+   "kept": 20000,
+   "more": 0,
+   "status": "ok"
+  },
+  "batch_line": "dawsome-preset-batch [{\"name\":\"S\",\"kind\":\"plugin\",\"path\":null,\"key\":null,\"plugins\":[],\"category\":\"Built-in\",\"creators\":[],\"features\":[],\"flags\":0},{\"name\":\"S\",\"kind\":\"plugin\",\"path\":null,\"key\":null,\"plugins\":[],\"category\":\"Built-in\",\"creators\":[],\"features\":[],\"flags\":0},{\"name\":\"S\",\"kind\":\"plugin\",\"path\":null,\"key\":null,\"plugins\":[],\"category\":\"Built-in\",\"creators\":[],\"features\":[],\"flags\":0},{\"name\":\"S\",\"kind\":\"plugin\",\"path\":null,\"key\":null,\"plugins\":[],\"category\":\"Built-in\",\"creators\":[],\"features\":[],\"flags\":0},{\"name\":\"S\",\"kind\":\"plugin\",\"path\":null,\"key\":null,\"plugins\":[],\"category\":\"Built-in\",\"creators\":[],\"features\":[],\"flags\":0},{\"name\":\"S\",\"kind\":\"plugin\",\"path\":null,\"key\":null,\"plugins\":[],\"category\":\"Built-in\",\"creators\":[],\"features\":[],\"flags\":0},{\"name\":\"S\",\"kind\":\"plugin\",\"path\":null,\"key\":null,\"plugins\":[],\"category\":\"Built-in\",\"creators\":[],\"features\":[],\"flags\":0},{\"name\":\"S\",\"kind\":\"plugin\",\"path\":null,\"key\":null,\"plugins\":[],\"category\":\"Built-in\",\"creators\":[],\"features\":[],\"flags\":0},{\"name\":\"S\",\"kind\":\"plugin\",\"path\":null,\"key\":null,\"plugins\":[],\"category\":\"Built-in\",\"creators\":[],\"features\":[],\"flags\":0},{\"name\":\"S\",\"kind\":\"plugin\",\"path\":null,\"key\":null,\"plugins\":[],\"category\":\"Built-in\",\"creators\":[],\"features\":[],\"flags\":0},{\"name\":\"S\",\"kind\":\"plugin\",\"path\":null,\"key\":null,\"plugins\":[],\"category\":\"Built-in\",\"creators\":[],\"features\":[],\"flags\":0},{\"name\":\"S\",\"kind\":\"plugin\",\"path\":null,\"key\":null,\"plugins\":[],\"category\":\"Built-in\",\"creators\":[],\"features\":[],\"flags\":0},{\"name\":\"S\",\"kind\":\"plugin\",\"path\":null,\"key\":null,\"plugins\":[],\"category\":\"Built-in\",\"creators\":[],\"features\":[],\"flags\":0},{\"name\":\"S\",\"kind\":\"plugin\",\"path\":null,\"key\":null,\"plugins\":[],\"category\":\"Built-in\",\"creators\":[],\"features\":[],\"flags\":0},{\"name\":\"S\",\"kind\":\"plugin\",\"path\":null,\"key\":null,\"plugins\":[],\"category\":\"Built-in\",\"creators\":[],\"features\":[],\"flags\":0},{\"name\":\"S\",\"kind\":\"plugin\",\"path\":null,\"key\":null,\"plugins\":[],\"category\":\"Built-in\",\"creators\":[],\"features\":[],\"flags\":0},{\"name\":\"S\",\"kind\":\"plugin\",\"path\":null,\"key\":null,\"plugins\":[],\"category\":\"Built-in\",\"creators\":[],\"features\":[],\"flags\":0},{\"name\":\"S\",\"kind\":\"plugin\",\"path\":null,\"key\":null,\"plugins\":[],\"category\":\"Built-in\",\"creators\":[],\"features\":[],\"flags\":0},{\"name\":\"S\",\"kind\":\"plugin\",\"path\":null,\"key\":null,\"plugins\":[],\"category\":\"Built-in\",\"creators\":[],\"features\":[],\"flags\":0},{\"name\":\"S\",\"kind\":\"plugin\",\"path\":null,\"key\":null,\"plugins\":[],\"category\":\"Built-in\",\"creators\":[],\"features\":[],\"flags\":0},{\"name\":\"S\",\"kind\":\"plugin\",\"path\":null,\"key\":null,\"plugins\":[],\"category\":\"Built-in\",\"creators\":[],\"features\":[],\"flags\":0},{\"name\":\"S\",\"kind\":\"plugin\",\"path\":null,\"key\":null,\"plugins\":[],\"category\":\"Built-in\",\"creators\":[],\"features\":[],\"flags\":0},{\"name\":\"S\",\"kind\":\"plugin\",\"path\":null,\"key\":null,\"plugins\":[],\"category\":\"Built-in\",\"creators\":[],\"features\":[],\"flags\":0},{\"name\":\"S\",\"kind\":\"plugin\",\"path\":null,\"key\":null,\"plugins\":[],\"category\":\"Built-in\",\"creators\":[],\"features\":[],\"flags\":0},{\"name\":\"S\",\"kind\":\"plugin\",\"path\":null,\"key\":null,\"plugins\":[],\"category\":\"Built-in\",\"creators\":[],\"features\":[],\"flags\":0}]\n",
+  "batch_line_bytes": 3148,
+  "crash": {
+   "batches": 1,
+   "kept": 25,
+   "reason": "crashed: signal 11",
+   "status": "partial"
+  },
+  "noise": {
+   "batches": 3,
+   "kept": 75,
+   "status": "ok"
+  },
+  "over_output": {
+   "kept": 20000,
+   "lines": 13324,
+   "lines_read": 10658,
+   "more": 246450,
+   "reason": "its output passed 32 MiB",
+   "status": "partial"
+  }
+ },
+ "sort": {
+  "names": [
+   "ν",
+   "µcomputer",
+   "λ",
+   "Zeta",
+   "alpha",
+   "Messy",
+   "messy"
+  ],
+  "sorted": [
+   "alpha",
+   "Messy",
+   "messy",
+   "Zeta",
+   "µcomputer",
+   "λ",
+   "ν"
+  ]
+ },
+ "staleness": {
+  "Basses/Low.otp touched": "stale",
+  "Basses/New.otp added": "stale",
+  "index of version 2": "ignored",
+  "nothing changed": "current",
+  "plugin file's mtime changed": "stale"
+ },
+ "stuck": {
+  "begun": 60,
+  "cap_s": 2,
+  "footer": "50 presets · the list stopped: timed out after 0.5 s",
+  "kept": [
+   "Stuck 01",
+   "Stuck 02",
+   "Stuck 03",
+   "Stuck 04",
+   "Stuck 05",
+   "Stuck 06",
+   "Stuck 07",
+   "Stuck 08",
+   "Stuck 09",
+   "Stuck 10",
+   "Stuck 11",
+   "Stuck 12",
+   "Stuck 13",
+   "Stuck 14",
+   "Stuck 15",
+   "Stuck 16",
+   "Stuck 17",
+   "Stuck 18",
+   "Stuck 19",
+   "Stuck 20",
+   "Stuck 21",
+   "Stuck 22",
+   "Stuck 23",
+   "Stuck 24",
+   "Stuck 25",
+   "Stuck 26",
+   "Stuck 27",
+   "Stuck 28",
+   "Stuck 29",
+   "Stuck 30",
+   "Stuck 31",
+   "Stuck 32",
+   "Stuck 33",
+   "Stuck 34",
+   "Stuck 35",
+   "Stuck 36",
+   "Stuck 37",
+   "Stuck 38",
+   "Stuck 39",
+   "Stuck 40",
+   "Stuck 41",
+   "Stuck 42",
+   "Stuck 43",
+   "Stuck 44",
+   "Stuck 45",
+   "Stuck 46",
+   "Stuck 47",
+   "Stuck 48",
+   "Stuck 49",
+   "Stuck 50"
+  ],
+  "quiet_s": 0.5,
+  "reason": "timed out after 0.5 s",
+  "status": "partial"
+ },
+ "surge": {
+  "folders": {
+   "Basses": 59,
+   "Brass": 11,
+   "Chords": 8,
+   "FX": 26,
+   "Keys": 16,
+   "Leads": 131,
+   "MPE": 9,
+   "Pads": 65,
+   "Percussion": 9,
+   "Plucks": 111,
+   "Polysynths": 104,
+   "Sequences": 44,
+   "Splits": 5,
+   "Templates": 15,
+   "Tutorials": 13,
+   "Vocoder": 3,
+   "Winds": 8
+  },
+  "non_ascii": "Leads/µcomputer.fxp",
+  "non_ascii_category": "Leads",
+  "non_ascii_name": "µcomputer",
+  "plugin": "clap:org.surge-synth-team.surge-xt",
+  "project": "p47_surge.json",
+  "total": 637
+ },
+ "vst3": {
+  "files": {
+   "p47/vst3/Dawsome/Dawsome Test Gain/Cut.vstpreset": {
+    "class": "446177736F6D65546573744761696E31",
+    "refused": "its preset file is broken"
+   },
+   "p47/vst3/Dawsome/Dawsome Test Gain/Far.vstpreset": {
+    "class": "446177736F6D65546573744761696E31",
+    "refused": "its preset file is broken"
+   },
+   "p47/vst3/Dawsome/Dawsome Test Gain/Half.vstpreset": {
+    "bytes": 88,
+    "class": "446177736F6D65546573744761696E31",
+    "state": "VlNUMwEAAAA0NDYxNzc3MzZGNkQ2NTU0NjU3Mzc0NDc2MTY5NkUzMTwAAAAAAAAAT1RQMQAAAAAAAOA/TGlzdAEAAABDb21wMAAAAAAAAAAMAAAAAAAAAA=="
+   },
+   "p47/vst3/Dawsome/Dawsome Test Gain/Info.vstpreset": {
+    "bytes": 88,
+    "class": "446177736F6D65546573744761696E31",
+    "state": "VlNUMwEAAAA0NDYxNzc3MzZGNkQ2NTU0NjU3Mzc0NDc2MTY5NkUzMTwAAAAAAAAAT1RQMQAAAAAAANA/TGlzdAEAAABDb21wMAAAAAAAAAAMAAAAAAAAAA=="
+   },
+   "p47/vst3/Dawsome/Dawsome Test Gain/Loud/Full.vstpreset": {
+    "bytes": 88,
+    "class": "446177736F6D65546573744761696E31",
+    "state": "VlNUMwEAAAA0NDYxNzc3MzZGNkQ2NTU0NjU3Mzc0NDc2MTY5NkUzMTwAAAAAAAAAT1RQMQAAAAAAAPA/TGlzdAEAAABDb21wMAAAAAAAAAAMAAAAAAAAAA=="
+   },
+   "p47/vst3/Dawsome/Dawsome Test Gain/Pads/Two.Dots (copy).vstpreset": {
+    "bytes": 88,
+    "class": "446177736F6D65546573744761696E31",
+    "state": "VlNUMwEAAAA0NDYxNzc3MzZGNkQ2NTU0NjU3Mzc0NDc2MTY5NkUzMTwAAAAAAAAAT1RQMQAAAAAAAOQ/TGlzdAEAAABDb21wMAAAAAAAAAAMAAAAAAAAAA=="
+   },
+   "p47/vst3/Dawsome/Dawsome Test Gain/Pads/Ünïcode Pad.vstpreset": {
+    "bytes": 88,
+    "class": "446177736F6D65546573744761696E31",
+    "state": "VlNUMwEAAAA0NDYxNzc3MzZGNkQ2NTU0NjU3Mzc0NDc2MTY5NkUzMTwAAAAAAAAAT1RQMQAAAAAAAOg/TGlzdAEAAABDb21wMAAAAAAAAAAMAAAAAAAAAA=="
+   },
+   "p47/vst3/Dawsome/Dawsome Test Gain/Quiet.vstpreset": {
+    "bytes": 88,
+    "class": "446177736F6D65546573744761696E31",
+    "state": "VlNUMwEAAAA0NDYxNzc3MzZGNkQ2NTU0NjU3Mzc0NDc2MTY5NkUzMTwAAAAAAAAAT1RQMQAAAAAAANg/TGlzdAEAAABDb21wMAAAAAAAAAAMAAAAAAAAAA=="
+   },
+   "p47/vst3/Dawsome/Dawsome Test Gain/Short.vstpreset": {
+    "class": "446177736F6D65546573744761696E31",
+    "refused": "its preset file is broken"
+   },
+   "p47/vst3/Dawsome/Dawsome Test Gain/Soft.VSTPRESET": {
+    "bytes": 88,
+    "class": "446177736F6D65546573744761696E31",
+    "state": "VlNUMwEAAAA0NDYxNzc3MzZGNkQ2NTU0NjU3Mzc0NDc2MTY5NkUzMTwAAAAAAAAAT1RQMQAAAAAAAMA/TGlzdAEAAABDb21wMAAAAAAAAAAMAAAAAAAAAA=="
+   },
+   "p47/vst3/Dawsome/Dawsome Test Gain/Wrong.vstpreset": {
+    "class": "446177736F6D65546573744761696E31",
+    "refused": "its preset file is for another plugin"
+   },
+   "p47/vst3/Dawsome/Dawsome Test Sine/Bright/Lead.vstpreset": {
+    "bytes": 116,
+    "class": "446177736F6D655465737453696E6531",
+    "state": "VlNUMwEAAAA0NDYxNzc3MzZGNkQ2NTU0NjU3Mzc0NTM2OTZFNjUzMUQAAAAAAAAAT1RQMQAAAAAAAOg/T1RDMQAAAABMaXN0AgAAAENvbXAwAAAAAAAAAAwAAAAAAAAAQ29udDwAAAAAAAAACAAAAAAAAAA="
+   },
+   "p47/vst3/Dawsome/Dawsome Test Sine/Bright/Pluck.vstpreset": {
+    "bytes": 116,
+    "class": "446177736F6D655465737453696E6531",
+    "state": "VlNUMwEAAAA0NDYxNzc3MzZGNkQ2NTU0NjU3Mzc0NTM2OTZFNjUzMUQAAAAAAAAAT1RQMQAAAAAAAOA/T1RDMQAAAABMaXN0AgAAAENvbXAwAAAAAAAAAAwAAAAAAAAAQ29udDwAAAAAAAAACAAAAAAAAAA="
+   },
+   "p47/vst3/Dawsome/Dawsome Test Sine/Dark/Low.vstpreset": {
+    "bytes": 116,
+    "class": "446177736F6D655465737453696E6531",
+    "state": "VlNUMwEAAAA0NDYxNzc3MzZGNkQ2NTU0NjU3Mzc0NTM2OTZFNjUzMUQAAAAAAAAAT1RQMQAAAAAAANA/T1RDMQAAAABMaXN0AgAAAENvbXAwAAAAAAAAAAwAAAAAAAAAQ29udDwAAAAAAAAACAAAAAAAAAA="
+   },
+   "p47/vst3_more/Dawsome/Dawsome Test Gain/Loud/Full.vstpreset": {
+    "bytes": 88,
+    "class": "446177736F6D65546573744761696E31",
+    "state": "VlNUMwEAAAA0NDYxNzc3MzZGNkQ2NTU0NjU3Mzc0NDc2MTY5NkUzMTwAAAAAAAAAT1RQMQAAAAAAAOw/TGlzdAEAAABDb21wMAAAAAAAAAAMAAAAAAAAAA=="
+   }
+  },
+  "folder_names": [
+   [
+    "Dawsome",
+    "Dawsome"
+   ],
+   [
+    "Dawsome Test Gain",
+    "Dawsome Test Gain"
+   ],
+   [
+    "A/B",
+    "A_B"
+   ],
+   [
+    "C:D?",
+    "C_D_"
+   ],
+   [
+    "x*y",
+    "x_y"
+   ],
+   [
+    "<>|\\",
+    "____"
+   ],
+   [
+    "Ünï Côde",
+    "Ünï Côde"
+   ],
+   [
+    "\"q\" & co.",
+    "\"q\" & co."
+   ],
+   [
+    "..",
+    "_"
+   ],
+   [
+    ".",
+    "_"
+   ],
+   [
+    "",
+    "_"
+   ],
+   [
+    " ",
+    "_"
+   ],
+   [
+    ". .",
+    "_"
+   ],
+   [
+    "... ",
+    "_"
+   ],
+   [
+    ".hidden",
+    ".hidden"
+   ],
+   [
+    "Inc.",
+    "Inc."
+   ],
+   [
+    "a ..",
+    "a .."
+   ]
+  ],
+  "linux_folders": [
+   {
+    "folders": [
+     "/home/u/.vst3/presets",
+     "/usr/share/vst3/presets",
+     "/usr/local/share/vst3/presets",
+     "/opt/dawsome/bin/vst3/presets"
+    ],
+    "home": "/home/u",
+    "program": "/opt/dawsome/bin"
+   },
+   {
+    "folders": [
+     "/home/u/.vst3/presets",
+     "/usr/share/vst3/presets",
+     "/usr/local/share/vst3/presets"
+    ],
+    "home": "/home/u/",
+    "program": null
+   },
+   {
+    "folders": [
+     "/usr/share/vst3/presets",
+     "/usr/local/share/vst3/presets"
+    ],
+    "home": "",
+    "program": null
+   }
+  ],
+  "lists": {
+   "Dawsome Test Gain": {
+    "class": "446177736F6D65546573744761696E31",
+    "rows": [
+     [
+      "",
+      "Cut"
+     ],
+     [
+      "",
+      "Far"
+     ],
+     [
+      "",
+      "Half"
+     ],
+     [
+      "",
+      "Info"
+     ],
+     [
+      "",
+      "Quiet"
+     ],
+     [
+      "",
+      "Soft"
+     ],
+     [
+      "Loud",
+      "Full"
+     ],
+     [
+      "Loud",
+      "Full"
+     ],
+     [
+      "Pads",
+      "Two.Dots (copy)"
+     ],
+     [
+      "Pads",
+      "Ünïcode Pad"
+     ]
+    ],
+    "text": "  Cut\n  Far\n  Half\n  Info\n  Quiet\n  Soft\nLoud\n  Full\n  Full\nPads\n  Two.Dots (copy)\n  Ünïcode Pad\n10 presets\n"
+   },
+   "Dawsome Test Sine": {
+    "class": "446177736F6D655465737453696E6531",
+    "rows": [
+     [
+      "Bright",
+      "Lead"
+     ],
+     [
+      "Bright",
+      "Pluck"
+     ],
+     [
+      "Dark",
+      "Low"
+     ]
+    ],
+    "text": "Bright\n  Lead\n  Pluck\nDark\n  Low\n3 presets\n"
+   }
+  },
+  "loads": {
+   "L7": {
+    "after": [
+     "VlNUMwEAAAA0NDYxNzc3MzZGNkQ2NTU0NjU3Mzc0NDc2MTY5NkUzMTwAAAAAAAAAT1RQMQAAAAAAAOA/TGlzdAEAAABDb21wMAAAAAAAAAAMAAAAAAAAAA=="
+    ],
+    "before": null,
+    "project": "p47_vst3_gain.json",
+    "slot": "effect:1",
+    "steps": [
+     [
+      "",
+      "Half"
+     ]
+    ]
+   },
+   "L8": {
+    "after": [
+     "VlNUMwEAAAA0NDYxNzc3MzZGNkQ2NTU0NjU3Mzc0NDc2MTY5NkUzMTwAAAAAAAAAT1RQMQAAAAAAANA/TGlzdAEAAABDb21wMAAAAAAAAAAMAAAAAAAAAA=="
+    ],
+    "before": null,
+    "project": "p47_vst3_gain.json",
+    "slot": "effect:1",
+    "steps": [
+     [
+      "",
+      "Info"
+     ]
+    ]
+   },
+   "L9": {
+    "after": [
+     null
+    ],
+    "before": null,
+    "notice": "Could not load “Cut”: its preset file is broken",
+    "project": "p47_vst3_gain.json",
+    "slot": "effect:1",
+    "steps": [
+     [
+      "",
+      "Cut"
+     ]
+    ]
+   },
+   "door_cut": {
+    "pick": "effect:1:/Cut",
+    "project": "p47_vst3_gain.json",
+    "refused": "its preset file is broken"
+   },
+   "door_effect": {
+    "frames": 96000,
+    "pick": "effect:1:/Half",
+    "probes": {
+     "0": 0.0,
+     "12345": 0.26124927401542664,
+     "29999": 0.4991708993911743,
+     "30000": 0.0,
+     "5999": 0.0,
+     "6000": 0.5,
+     "6001": 0.4991708993911743,
+     "6100": 0.4330126941204071,
+     "95999": 0.0
+    },
+    "project": "p47_vst3_gain.json",
+    "state": "VlNUMwEAAAA0NDYxNzc3MzZGNkQ2NTU0NjU3Mzc0NDc2MTY5NkUzMTwAAAAAAAAAT1RQMQAAAAAAAOA/TGlzdAEAAABDb21wMAAAAAAAAAAMAAAAAAAAAA=="
+   },
+   "door_sine": {
+    "frames": 96000,
+    "pick": "channel:1:Dark/Low",
+    "probes": {
+     "0": 0.0,
+     "12345": 0.13062463700771332,
+     "29999": 0.24958544969558716,
+     "30000": 0.0,
+     "5999": 0.0,
+     "6000": 0.25,
+     "6001": 0.24958544969558716,
+     "6100": 0.21650634706020355,
+     "95999": 0.0
+    },
+    "project": "p47_vst3_sine.json",
+    "state": "VlNUMwEAAAA0NDYxNzc3MzZGNkQ2NTU0NjU3Mzc0NTM2OTZFNjUzMUQAAAAAAAAAT1RQMQAAAAAAANA/T1RDMQAAAABMaXN0AgAAAENvbXAwAAAAAAAAAAwAAAAAAAAAQ29udDwAAAAAAAAACAAAAAAAAAA="
+   },
+   "far": {
+    "after": [
+     null
+    ],
+    "before": null,
+    "notice": "Could not load “Far”: its preset file is broken",
+    "project": "p47_vst3_gain.json",
+    "slot": "effect:1",
+    "steps": [
+     [
+      "",
+      "Far"
+     ]
+    ]
+   },
+   "quiet": {
+    "after": [
+     "VlNUMwEAAAA0NDYxNzc3MzZGNkQ2NTU0NjU3Mzc0NDc2MTY5NkUzMTwAAAAAAAAAT1RQMQAAAAAAANg/TGlzdAEAAABDb21wMAAAAAAAAAAMAAAAAAAAAA=="
+    ],
+    "before": null,
+    "project": "p47_vst3_gain.json",
+    "slot": "effect:1",
+    "steps": [
+     [
+      "",
+      "Quiet"
+     ]
+    ]
+   },
+   "sine": {
+    "after": [
+     "VlNUMwEAAAA0NDYxNzc3MzZGNkQ2NTU0NjU3Mzc0NTM2OTZFNjUzMUQAAAAAAAAAT1RQMQAAAAAAANA/T1RDMQAAAABMaXN0AgAAAENvbXAwAAAAAAAAAAwAAAAAAAAAQ29udDwAAAAAAAAACAAAAAAAAAA="
+    ],
+    "before": null,
+    "project": "p47_vst3_sine.json",
+    "slot": "channel:1",
+    "steps": [
+     [
+      "Dark",
+      "Low"
+     ]
+    ]
+   },
+   "two": {
+    "after": [
+     "VlNUMwEAAAA0NDYxNzc3MzZGNkQ2NTU0NjU3Mzc0NDc2MTY5NkUzMTwAAAAAAAAAT1RQMQAAAAAAAPA/TGlzdAEAAABDb21wMAAAAAAAAAAMAAAAAAAAAA==",
+     "VlNUMwEAAAA0NDYxNzc3MzZGNkQ2NTU0NjU3Mzc0NDc2MTY5NkUzMTwAAAAAAAAAT1RQMQAAAAAAAOA/TGlzdAEAAABDb21wMAAAAAAAAAAMAAAAAAAAAA=="
+    ],
+    "before": null,
+    "project": "p47_vst3_gain.json",
+    "slot": "effect:1",
+    "steps": [
+     [
+      "Loud",
+      "Full"
+     ],
+     [
+      "",
+      "Half"
+     ]
+    ]
+   }
+  },
+  "page": {
+   "dump_half": "  Cut\n  Far\n  Half\n  Info\n  Quiet\n  Soft\nLoud\n  Full\n  Full\nPads\n  Two.Dots (copy)\n  Ünïcode Pad\n10 presets\nmarked: /Half\nundo: 1\nnotice: none\n",
+   "dump_loud": "Loud\n  Full\n  Full\n2 of 10 presets\nmarked: none\nundo: 0\nnotice: none\n",
+   "dump_none": "No presets for Dawsome Test Sine.\nPut .vstpreset files in $ROOT/Dawsome/Dawsome Test Sine\nmarked: none\nundo: 0\nnotice: none\n"
+  },
+  "plugin_refused": {
+   "before": "VlNUMwEAAAA0NDYxNzc3MzZGNkQ2NTU0NjU3Mzc0NDc2MTY5NkUzMTwAAAAAAAAAT1RQMQAAAAAAAOA/TGlzdAEAAABDb21wMAAAAAAAAAAMAAAAAAAAAA==",
+   "name": "Bad",
+   "notice": "Could not load “Bad”: it refused the state it was given",
+   "root": "p47/vst3_refused"
+  },
+  "put_here": "Put .vstpreset files in %s",
+  "roots": [
+   "p47/vst3",
+   "p47/vst3_more"
+  ],
+  "windows_folders": [
+   {
+    "env": {
+     "APPDATA": "C:\\Users\\u\\AppData\\Roaming",
+     "PROGRAMDATA": "C:\\ProgramData",
+     "USERPROFILE": "C:\\Users\\u"
+    },
+    "folders": [
+     "C:\\Users\\u\\Documents\\VST3 Presets",
+     "C:\\Users\\u\\AppData\\Roaming\\VST3 Presets",
+     "C:\\ProgramData\\VST3 Presets",
+     "C:\\Program Files\\Dawsome\\VST3 Presets"
+    ],
+    "program": "C:\\Program Files\\Dawsome"
+   },
+   {
+    "env": {
+     "APPDATA": "",
+     "USERPROFILE": "D:\\Home\\"
+    },
+    "folders": [
+     "D:\\Home\\Documents\\VST3 Presets"
+    ],
+    "program": null
+   },
+   {
+    "env": {},
+    "folders": [],
+    "program": null
+   }
+  ]
+ },
+ "walk": "0415c3dbf37b2505"
+}

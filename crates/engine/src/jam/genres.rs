@@ -15,7 +15,10 @@
 //! - trap's roll draws once after the bar's 16 hats: four hats half a step after 12 to 15;
 //! - drill's triplet feel draws first: the even hats but 2 and 10, plus 3 and 11;
 //! - house's chord on step 0 draws before the stabs (step order);
-//! - afrobeats' bass on step 7 lasts 3 steps and its fifth on 14 lasts 2.
+//! - afrobeats' bass on step 7 lasts 3 steps and its fifth on 14 lasts 2;
+//! - trap's kick is drawn for two bars and looped, its last bar adding a pickup on step 14 half
+//!   the time; its 808 follows the kick (octave drops at 40 in 100, the second variant's steps
+//!   up at 30, 8 steps at most, the longest 808 note its table writes); its clap on beat 3 alone.
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -23,8 +26,8 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 
 use super::{
-    Count, Genre, GenreTable, Hit, MelodyTable, Part, PartKind, Pitch, Variant, Velocity, When,
-    STEPS_PER_BAR,
+    Count, FollowKick, Genre, GenreTable, Hit, MelodyTable, Part, PartKind, Pitch, Variant,
+    Velocity, When, STEPS_PER_BAR,
 };
 use crate::time::{MilliBpm, SWING_RANGE};
 
@@ -73,13 +76,33 @@ struct GenreFile {
     melody: Vec<MelodyTable>,
 }
 
-/// One way a voice, the chords or the bass may go: its note and its parts.
+/// The longest cycle a variant loops over: a Jam's most bars.
+const CYCLE_BARS: std::ops::RangeInclusive<u8> = 1..=8;
+
+/// One way a voice, the chords or the bass may go: its note, its parts, the bars it loops over
+/// when it does, and for a bass how it follows the kick.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct VariantFile {
     #[serde(rename = "_note")]
     note: String,
     parts: Vec<PartFile>,
+    cycle_bars: Option<u8>,
+    follow_kick: Option<FollowKickFile>,
+}
+
+/// A bass variant's `follow_kick` as the file writes it: `jitter` 16 unless given, a chance
+/// left out drawing nothing.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FollowKickFile {
+    cycle_bars: u8,
+    base: u8,
+    later_base: u8,
+    jitter: Option<u8>,
+    octave_down: Option<u8>,
+    next_degree: Option<u8>,
+    max_length: u8,
 }
 
 /// A part as the file writes it: `hits`, `either` with `then` and `otherwise`, or `last_bar`,
@@ -183,9 +206,24 @@ fn genre_table(read: GenreFile) -> Result<GenreTable, String> {
                         })
                     })
                     .collect::<Result<Vec<_>, String>>()?;
+                let place = |problem: String| format!("{name} variant {}: {problem}", v + 1);
+                let cycle_bars = variant
+                    .cycle_bars
+                    .map(|bars| cycle(bars, "cycle_bars"))
+                    .transpose()
+                    .map_err(place)?;
+                let follow_kick = match variant.follow_kick {
+                    Some(_) if name != "bass" => {
+                        return Err(place("follow_kick is the bass's alone".to_owned()))
+                    }
+                    Some(read) => Some(follow_kick(read).map_err(place)?),
+                    None => None,
+                };
                 Ok(Variant {
                     note: variant.note,
                     parts,
+                    cycle_bars,
+                    follow_kick,
                 })
             })
             .collect()
@@ -213,6 +251,43 @@ fn genre_table(read: GenreFile) -> Result<GenreTable, String> {
         chords: variants("chords", read.chords)?,
         bass: variants("bass", read.bass)?,
         melody: read.melody,
+    })
+}
+
+fn cycle(bars: u8, what: &str) -> Result<u8, String> {
+    if CYCLE_BARS.contains(&bars) {
+        Ok(bars)
+    } else {
+        Err(format!("{what} {bars} is outside 1..=8"))
+    }
+}
+
+fn follow_kick(read: FollowKickFile) -> Result<FollowKick, String> {
+    let jitter = read.jitter.unwrap_or(DEFAULT_JITTER);
+    // Why not 0: the draw is `below(jitter)`, and nothing is below 0.
+    if !(1..=100).contains(&jitter) {
+        return Err(format!("follow_kick jitter {jitter} is outside 1..=100"));
+    }
+    if !(1..=STEPS_PER_BAR).contains(&read.max_length) {
+        return Err(format!(
+            "follow_kick max_length {} is outside 1..=16",
+            read.max_length
+        ));
+    }
+    Ok(FollowKick {
+        cycle_bars: cycle(read.cycle_bars, "follow_kick cycle_bars")?,
+        base: percent(read.base, "follow_kick base")?,
+        later_base: percent(read.later_base, "follow_kick later_base")?,
+        jitter,
+        octave_down: read
+            .octave_down
+            .map(|p| percent(p, "follow_kick octave_down"))
+            .transpose()?,
+        next_degree: read
+            .next_degree
+            .map(|p| percent(p, "follow_kick next_degree"))
+            .transpose()?,
+        max_length: read.max_length,
     })
 }
 
@@ -451,6 +526,20 @@ mod tests {
         // Lo-fi's: three kicks, two snares, no clap, three closed hats, two open hats, no
         // percussion, two chord rhythms, three bass shapes, three melodies.
         assert_eq!(tables[0].variant_counts(), [3, 2, 1, 3, 2, 1, 2, 3, 3]);
+        // Trap's kicks loop over two bars and both its 808s follow the kick; one clap, on beat 3
+        // with the snare. No other genre loops or follows yet.
+        let trap = &tables[2];
+        assert!(trap.kick.iter().all(|kick| kick.cycle_bars == Some(2)));
+        assert!(trap.bass.iter().all(|bass| bass.follow_kick.is_some()));
+        assert_eq!(trap.clap.len(), 1);
+        for (genre, table) in Genre::ALL.iter().zip(&tables) {
+            let looped = [&table.kick, &table.snare, &table.clap, &table.closed_hat]
+                .into_iter()
+                .chain([&table.open_hat, &table.perc, &table.chords, &table.bass])
+                .flatten()
+                .any(|variant| variant.cycle_bars.is_some() || variant.follow_kick.is_some());
+            assert_eq!(looped, *genre == Genre::Trap, "{genre:?}");
+        }
     }
 
     // A tuning mistake is refused with its place named: a mistyped field, a step past the bar,
@@ -508,6 +597,34 @@ mod tests {
         assert!(error.starts_with("lofi: clap has no variant"), "{error}");
         let error = broken(r#"{"_note": "no clap", "parts": []}"#, r#"{"parts": []}"#);
         assert!(error.contains("_note"), "{error}");
+        let error = broken(r#""cycle_bars": 2, "parts""#, r#""cycle_bars": 0, "parts""#);
+        assert_eq!(error, "trap: kick variant 1: cycle_bars 0 is outside 1..=8");
+        let error = broken(
+            r#""follow_kick": {"cycle_bars": 2"#,
+            r#""follow_kick": {"cycle_bars": 9"#,
+        );
+        assert_eq!(
+            error,
+            "trap: bass variant 1: follow_kick cycle_bars 9 is outside 1..=8"
+        );
+        let error = broken(
+            r#""jitter": 8, "octave_down""#,
+            r#""jitter": 0, "octave_down""#,
+        );
+        assert_eq!(
+            error,
+            "trap: bass variant 1: follow_kick jitter 0 is outside 1..=100"
+        );
+        let error = broken(
+            r#""cycle_bars": 2, "parts""#,
+            r#""follow_kick": {"cycle_bars": 2, "base": 90, "later_base": 80, "max_length": 8}, "parts""#,
+        );
+        assert_eq!(
+            error,
+            "trap: kick variant 1: follow_kick is the bass's alone"
+        );
+        let error = broken(r#""octave_down": 40"#, r#""octave_dwn": 40"#);
+        assert!(error.contains("octave_dwn"), "{error}");
         let error = broken(r#""afrobeats": {"#, r#""afrobeat": {"#);
         assert!(error.contains("no genre \"afrobeats\""), "{error}");
     }

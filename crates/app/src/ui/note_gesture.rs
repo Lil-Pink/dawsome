@@ -102,6 +102,8 @@ pub struct Target<'a> {
     pub channel: ChannelId,
     /// Every note of the pattern, all channels, in the pattern's order.
     pub notes: &'a [Note],
+    /// The pattern's swing (tenths of a per cent), which Strum keeps its notes clear of.
+    pub swing_tenths: u16,
 }
 
 impl<'a> Target<'a> {
@@ -121,6 +123,7 @@ impl<'a> Target<'a> {
             signature: project.pattern_signature(pattern),
             channel,
             notes: &shown.notes,
+            swing_tenths: shown.swing_tenths,
         })
     }
 
@@ -195,6 +198,20 @@ impl Change {
     /// The keys of the notes it puts in.
     pub fn added_keys(&self) -> BTreeSet<NoteKey> {
         self.add.iter().map(key_of).collect()
+    }
+
+    /// The one edit that commits it with the pattern's length as it is, or `None` when it
+    /// changes nothing: the helper windows' (Chord, Arpeggiate), whose notes end where the notes
+    /// they came from ended, so a note kept past a shortened pattern's end never grows it.
+    pub fn into_replace(self, target: &Target) -> Option<Edit> {
+        if self.is_empty() {
+            return None;
+        }
+        Some(Edit::ReplaceNotes {
+            pattern: target.pattern,
+            remove: self.remove,
+            add: self.add,
+        })
     }
 
     /// The one edit that commits it, or `None` when it changes nothing. When an added note
@@ -372,6 +389,7 @@ mod tests {
             signature: dawsome_engine::time::TimeSignature::COMMON,
             channel: ChannelId(1),
             notes,
+            swing_tenths: dawsome_engine::time::STRAIGHT_SWING,
         }
     }
 

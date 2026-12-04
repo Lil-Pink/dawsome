@@ -29,6 +29,12 @@
 //! makes into it, for the host's plugin windows (known answers `gen_p29_expected.py`, its "clap"
 //! key). Elsewhere it is the sine without one.
 //!
+//! Copies named `dawsome_test_presets.clap` and `dawsome_test_flaky_presets.clap` (the sine and
+//! the gain), `dawsome_test_many_presets.clap` and `dawsome_test_stuck_presets.clap` (the sine
+//! alone) offer a preset provider too (`presets.rs`), the preset index's oracle (known answers
+//! `gen_p47_expected.py`). The sine and the gain load presets (CLAP's preset-load) in every
+//! copy, by the rules there.
+//!
 //! # Unsafe code
 //!
 //! `clack-plugin` makes the CLAP ABI safe; the two blocks left are in `gui.rs` (the host handle
@@ -44,7 +50,7 @@ use std::ffi::CStr;
 use std::fmt::Write as _;
 use std::io::{self, Read, Write};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use clack_extensions::audio_ports::{
     AudioPortFlags, AudioPortInfo, AudioPortInfoWriter, AudioPortType, PluginAudioPorts,
@@ -68,6 +74,11 @@ use clack_plugin::utils::Cookie;
 
 #[cfg(target_os = "linux")]
 mod gui;
+mod presets;
+
+use clack_extensions::preset_discovery::prelude::{Location, PresetDiscoveryFactoryWrapper};
+use clack_extensions::preset_discovery::{HostPresetLoad, PluginPresetLoad, PluginPresetLoadImpl};
+use presets::{Applied, Offered, TestPresetFactory};
 
 pub const SINE_ID: &str = "org.dawsome.test.sine";
 pub const GAIN_ID: &str = "org.dawsome.test.gain";
@@ -101,6 +112,11 @@ const GAIN_PARAM: u32 = 0;
 pub struct Shared {
     gain_bits: AtomicU64,
     loads: AtomicU64,
+    /// A preset applied on the audio thread ([`presets::LATER_KEY`]): its gain, waiting while
+    /// `later_waits`; `later_done` once the processor applied it, for `on_main_thread` to report.
+    later_bits: AtomicU64,
+    later_waits: AtomicBool,
+    later_done: AtomicBool,
 }
 
 impl Shared {
@@ -108,6 +124,9 @@ impl Shared {
         Self {
             gain_bits: AtomicU64::new(1.0f64.to_bits()),
             loads: AtomicU64::new(0),
+            later_bits: AtomicU64::new(0),
+            later_waits: AtomicBool::new(false),
+            later_done: AtomicBool::new(false),
         }
     }
 
@@ -155,6 +174,8 @@ pub struct MainThread<'a> {
     host: HostMainThreadHandle<'a>,
     /// The host's parameter callbacks: a state load tells it the values changed.
     host_params: Option<HostParams>,
+    /// The host's preset-load callbacks: `loaded` and `on_error`.
+    host_presets: Option<HostPresetLoad>,
     /// The interface, the GUI file's sine's alone.
     #[cfg(target_os = "linux")]
     gui: Option<gui::Gui>,
@@ -163,6 +184,7 @@ pub struct MainThread<'a> {
 impl<'a> MainThread<'a> {
     fn new(host: HostMainThreadHandle<'a>, shared: &'a Shared, kind: Kind) -> Self {
         let host_params = host.get_extension();
+        let host_presets = host.get_extension();
         if kind == Kind::Timer {
             if let Some(timer) = host.get_extension::<HostTimer>() {
                 // A host that refuses is one the variant has nothing to show.
@@ -176,11 +198,73 @@ impl<'a> MainThread<'a> {
             gui: (kind == Kind::Gui).then(|| gui::Gui::new(host.shared())),
             host,
             host_params,
+            host_presets,
+        }
+    }
+
+    /// The gain changed under the host: CLAP asks for a rescan of the values it reads.
+    fn values_changed(&self) {
+        if let Some(params) = &self.host_params {
+            params.rescan(&self.host, ParamRescanFlags::VALUES);
         }
     }
 }
 
-impl<'a> PluginMainThread<'a, Shared> for MainThread<'a> {}
+impl<'a> PluginMainThread<'a, Shared> for MainThread<'a> {
+    // The deferred preset, applied by the processor, is reported here.
+    fn on_main_thread(&self) {
+        if self.shared.later_done.swap(false, Ordering::AcqRel) {
+            self.values_changed();
+            if let Some(presets) = &self.host_presets {
+                presets.loaded(&self.host, Location::Plugin, Some(presets::LATER_KEY));
+            }
+        }
+    }
+}
+
+impl PluginPresetLoadImpl for MainThread<'_> {
+    fn load_from_location(
+        &self,
+        location: Location,
+        load_key: Option<&CStr>,
+    ) -> Result<(), PluginError> {
+        let (gain, applied) = match presets::preset_gain(location, load_key) {
+            Ok(found) => found,
+            Err((os_error, message)) => {
+                if let Some(presets) = &self.host_presets {
+                    presets.on_error(&self.host, location, load_key, os_error, Some(&message));
+                }
+                return Err(PluginError::Message("the preset did not load"));
+            }
+        };
+        match applied {
+            Applied::Later => {
+                self.shared
+                    .later_bits
+                    .store(gain.to_bits(), Ordering::Release);
+                self.shared.later_waits.store(true, Ordering::Release);
+            }
+            Applied::Warned => {
+                self.shared.set_gain(gain);
+                self.shared.loads.fetch_add(1, Ordering::AcqRel);
+                self.values_changed();
+                if let Some(presets) = &self.host_presets {
+                    let message = presets::WARNED_MESSAGE;
+                    presets.on_error(&self.host, location, load_key, 0, Some(message));
+                }
+            }
+            Applied::Now { reported } => {
+                self.shared.set_gain(gain);
+                self.shared.loads.fetch_add(1, Ordering::AcqRel);
+                self.values_changed();
+                if let (true, Some(presets)) = (reported, &self.host_presets) {
+                    presets.loaded(&self.host, location, load_key);
+                }
+            }
+        }
+        Ok(())
+    }
+}
 
 // The timer variant's timer has no work to do: what a test looks at is the host serving it.
 impl PluginTimerImpl for MainThread<'_> {
@@ -284,10 +368,7 @@ impl PluginStateImpl for MainThread<'_> {
         };
         self.shared.set_gain(clamp_gain(gain));
         self.shared.loads.fetch_add(1, Ordering::AcqRel);
-        // The values the host reads changed under it: CLAP asks for a rescan of them.
-        if let Some(params) = &self.host_params {
-            params.rescan(&self.host, ParamRescanFlags::VALUES);
-        }
+        self.values_changed();
         Ok(())
     }
 }
@@ -334,25 +415,34 @@ impl PluginNotePortsImpl for MainThread<'_> {
 /// state loads at the start of the next block.
 struct Gain<'a> {
     shared: &'a Shared,
+    host: HostAudioProcessorHandle<'a>,
     value: f64,
     loads_seen: u64,
 }
 
 impl<'a> Gain<'a> {
-    fn new(shared: &'a Shared) -> Self {
+    fn new(shared: &'a Shared, host: HostAudioProcessorHandle<'a>) -> Self {
         Self {
             shared,
+            host,
             value: shared.gain(),
             loads_seen: shared.loads.load(Ordering::Acquire),
         }
     }
 
-    /// Takes a state load the main thread made since the last block.
+    /// Takes a state load the main thread made since the last block, then a preset waiting to
+    /// be applied here, which the main thread reports once the host calls it back.
     fn take_load(&mut self) {
         let loads = self.shared.loads.load(Ordering::Acquire);
         if loads != self.loads_seen {
             self.loads_seen = loads;
             self.value = self.shared.gain();
+        }
+        if self.shared.later_waits.swap(false, Ordering::AcqRel) {
+            let gain = f64::from_bits(self.shared.later_bits.load(Ordering::Acquire));
+            self.set(gain);
+            self.shared.later_done.store(true, Ordering::Release);
+            self.host.request_callback();
         }
     }
 
@@ -479,13 +569,13 @@ impl SineProcessor<'_> {
 
 impl<'a> PluginAudioProcessor<'a, Shared, MainThread<'a>> for SineProcessor<'a> {
     fn activate(
-        _host: HostAudioProcessorHandle<'a>,
+        host: HostAudioProcessorHandle<'a>,
         main_thread: &MainThread<'a>,
         shared: &'a Shared,
         audio_config: PluginAudioConfiguration,
     ) -> Result<Self, PluginError> {
         Ok(Self {
-            gain: Gain::new(shared),
+            gain: Gain::new(shared, host),
             sample_rate: audio_config.sample_rate,
             note: None,
             bend: 1.0,
@@ -585,13 +675,13 @@ impl GainProcessor<'_> {
 
 impl<'a> PluginAudioProcessor<'a, Shared, MainThread<'a>> for GainProcessor<'a> {
     fn activate(
-        _host: HostAudioProcessorHandle<'a>,
+        host: HostAudioProcessorHandle<'a>,
         _main_thread: &MainThread<'a>,
         shared: &'a Shared,
         _audio_config: PluginAudioConfiguration,
     ) -> Result<Self, PluginError> {
         Ok(Self {
-            gain: Gain::new(shared),
+            gain: Gain::new(shared, host),
         })
     }
 
@@ -639,7 +729,8 @@ impl Plugin for SinePlugin {
             .register::<PluginNotePorts>()
             .register::<PluginParams>()
             .register::<PluginState>()
-            .register::<PluginTimer>();
+            .register::<PluginTimer>()
+            .register::<PluginPresetLoad>();
     }
 }
 
@@ -674,7 +765,8 @@ impl Plugin for GainPlugin {
         builder
             .register::<PluginAudioPorts>()
             .register::<PluginParams>()
-            .register::<PluginState>();
+            .register::<PluginState>()
+            .register::<PluginPresetLoad>();
     }
 }
 
@@ -683,6 +775,8 @@ impl Plugin for GainPlugin {
 enum File {
     /// The sine and the gain.
     Main,
+    /// The sine alone (the preset copies that hang or list past the cap).
+    Sine,
     /// The big-state, failing and timer sines.
     Variants,
     /// The sine with an interface.
@@ -712,6 +806,7 @@ impl TestFactory {
                 (instrument(TIMER_ID, "Dawsome Test Timer"), Kind::Timer),
             ],
             File::Gui => vec![(instrument(GUI_ID, "Dawsome Test GUI"), Kind::Gui)],
+            File::Sine => vec![(instrument(SINE_ID, "Dawsome Test Sine"), Kind::Sine)],
             File::Main => vec![
                 (instrument(SINE_ID, "Dawsome Test Sine"), Kind::Sine),
                 (
@@ -762,6 +857,8 @@ impl PluginFactoryImpl for TestFactory {
 
 pub struct TestEntry {
     factory: PluginFactoryWrapper<TestFactory>,
+    /// The preset copies' provider (`presets.rs`); none in the other files.
+    presets: Option<PresetDiscoveryFactoryWrapper<TestPresetFactory>>,
 }
 
 impl Entry for TestEntry {
@@ -770,24 +867,32 @@ impl Entry for TestEntry {
         // keeps the variants and the interface out of every scan of the main one. The path is
         // UTF-8 by the CLAP standard; a byte that is not leaves the file name, which is ASCII,
         // as it is.
-        let name = bundle_path.and_then(|path| {
-            let path = String::from_utf8_lossy(path.to_bytes());
-            Path::new(path.as_ref())
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-        });
+        let path = bundle_path.map(|path| String::from_utf8_lossy(path.to_bytes()).into_owned());
+        let path = path.as_deref().map(Path::new);
+        let name = path
+            .and_then(Path::file_name)
+            .map(|name| name.to_string_lossy().into_owned());
         let file = match name.as_deref() {
             Some(VARIANTS_FILE) => File::Variants,
             Some(GUI_FILE) => File::Gui,
+            Some(presets::MANY_PRESETS_FILE | presets::STUCK_PRESETS_FILE) => File::Sine,
+            // The flaky file offers the main file's plugins, as the presets file does.
             _ => File::Main,
         };
+        let presets = path
+            .and_then(Offered::for_file)
+            .map(|offered| PresetDiscoveryFactoryWrapper::new(TestPresetFactory::new(offered)));
         Ok(Self {
             factory: PluginFactoryWrapper::new(TestFactory::new(file)),
+            presets,
         })
     }
 
     fn declare_factories<'a>(&'a self, builder: &mut EntryFactories<'a>) {
         builder.register_factory(&self.factory);
+        if let Some(presets) = &self.presets {
+            builder.register_factory(presets);
+        }
     }
 }
 

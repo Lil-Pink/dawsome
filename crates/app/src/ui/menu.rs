@@ -11,13 +11,14 @@
 //! would pass the window's foot (the hint bar's top while the bar shows, so a menu never covers
 //! the line where its own rows' hints are written) unless that would take it above the area it
 //! was opened in, moved left when it would pass its right edge; a menu taller than that area's
-//! room ends on the window's foot, over what is above the area, rather than being cut off.
+//! room ends on the window's foot, over what is above the area, rather than being cut off; one
+//! taller than the window scrolls when built with [`scrolling_panel`].
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{Tree, Widget};
 use iced::advanced::{mouse, overlay, renderer, Clipboard, Shell};
 use iced::alignment::Vertical;
-use iced::widget::{button, container, space, text, Button, Column};
+use iced::widget::{button, container, scrollable, space, text, Button, Column};
 use iced::{Element, Event, Fill, Length, Point, Rectangle, Renderer, Size, Theme, Vector};
 
 use crate::app::Message;
@@ -53,8 +54,8 @@ pub fn place(anchor: Point, size: Size, window: Size) -> Point {
 /// renderers, checked in shots), and starts at the window's top only when it is
 /// taller than the window. Why not at `top`, as before: the mixer's fourteen-row add menu,
 /// opened in a mixer under three other panels, ran past the window's foot with its last rows
-/// cut off. Menus never scroll: one taller than the whole window is still cut at
-/// its foot.
+/// cut off. A menu taller than the whole window is cut at its foot, except one built with
+/// [`scrolling_panel`] (the piano roll's notes menu), whose rows scroll.
 pub fn place_below(anchor: Point, size: Size, window: Size, top: f32) -> Point {
     let y = if anchor.y + size.height <= window.height {
         anchor.y
@@ -138,6 +139,22 @@ pub fn panel<'a>(rows: Column<'a, Message>, width: f32) -> Element<'a, Message> 
         .into()
 }
 
+/// [`panel`] whose rows scroll, under the File menu's thin bar, when the window has less room
+/// than they take: the overlay lays a menu out within the window less its foot, so a menu taller
+/// than that ends at the window's top and foot with every row in reach. Why: the piano roll's
+/// notes menu (14 rows, 372 px) is taller than the roll's own window at its least (224 px), and
+/// its last rows were cut off there.
+pub fn scrolling_panel<'a>(rows: Column<'a, Message>, width: f32) -> Element<'a, Message> {
+    let rows = scrollable(rows).direction(scrollable::Direction::Vertical(
+        scrollable::Scrollbar::new().width(4).scroller_width(4),
+    ));
+    container(rows)
+        .width(width + 2.0 * PADDING)
+        .padding(PADDING)
+        .style(style::dialog)
+        .into()
+}
+
 /// `menu` drawn on the window's top layer from where this stands in the view (see the module's
 /// words), keeping clear of the window's last `foot` pixels (the hint bar while it shows): put
 /// it where the press was, as a `pin` at the press's point.
@@ -206,6 +223,157 @@ impl Widget<Message, Theme, Renderer> for Floating<'_> {
             // in window coordinates.
             top: viewport.y.max(0.0),
             foot: self.foot,
+            opener_top: None,
+        })))
+    }
+}
+
+/// `opener` (a button) with `menu`, while it is open, hanging under it on the window's top
+/// layer from its left edge, as a pick list's hangs: below it while the menu fits there, else
+/// above it while it fits there, else on the side with more room, cut to it, its rows scrolling
+/// (a [`scrolling_panel`]); never over the opener. Kept clear of the window's last `foot`
+/// pixels. Why not [`floating`] where the opener is: its last resort, ending on the window's
+/// foot, put the piano roll's notes menu over its own Notes button in the roll's least window.
+pub fn under<'a>(
+    opener: impl Into<Element<'a, Message>>,
+    menu: Option<Element<'a, Message>>,
+    foot: f32,
+) -> Element<'a, Message> {
+    Element::new(Under {
+        opener: opener.into(),
+        menu,
+        foot,
+    })
+}
+
+/// The opener laid out and drawn as itself; its menu an overlay.
+struct Under<'a> {
+    opener: Element<'a, Message>,
+    menu: Option<Element<'a, Message>>,
+    foot: f32,
+}
+
+impl Widget<Message, Theme, Renderer> for Under<'_> {
+    fn size(&self) -> Size<Length> {
+        self.opener.as_widget().size()
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        self.opener
+            .as_widget_mut()
+            .layout(&mut tree.children[0], renderer, limits)
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        self.opener.as_widget().draw(
+            &tree.children[0],
+            renderer,
+            theme,
+            style,
+            layout,
+            cursor,
+            viewport,
+        );
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        std::iter::once(&self.opener)
+            .chain(&self.menu)
+            .map(Tree::new)
+            .collect()
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        match &self.menu {
+            Some(menu) => tree.diff_children(&[&self.opener, menu]),
+            None => tree.diff_children(&[&self.opener]),
+        }
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn iced::advanced::widget::Operation,
+    ) {
+        self.opener
+            .as_widget_mut()
+            .operate(&mut tree.children[0], layout, renderer, operation);
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        self.opener.as_widget_mut().update(
+            &mut tree.children[0],
+            event,
+            layout,
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        self.opener.as_widget().mouse_interaction(
+            &tree.children[0],
+            layout,
+            cursor,
+            viewport,
+            renderer,
+        )
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        _renderer: &Renderer,
+        _viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        let menu = self.menu.as_mut()?;
+        let tree = tree.children.get_mut(1)?;
+        let bounds = layout.bounds() + translation;
+        Some(overlay::Element::new(Box::new(Overlay {
+            menu,
+            tree,
+            anchor: Point::new(bounds.x, bounds.y + bounds.height),
+            top: 0.0,
+            foot: self.foot,
+            opener_top: Some(bounds.y),
         })))
     }
 }
@@ -218,6 +386,8 @@ struct Overlay<'a, 'b> {
     anchor: Point,
     top: f32,
     foot: f32,
+    /// The opener's top, window y, for a menu [`under`] it: the menu then never covers it.
+    opener_top: Option<f32>,
 }
 
 impl overlay::Overlay<Message, Theme, Renderer> for Overlay<'_, '_> {
@@ -228,7 +398,30 @@ impl overlay::Overlay<Message, Theme, Renderer> for Overlay<'_, '_> {
             .menu
             .as_widget_mut()
             .layout(self.tree, renderer, &limits);
-        let at = place_below(self.anchor, node.size(), room, self.top);
+        let Some(opener_top) = self.opener_top else {
+            let at = place_below(self.anchor, node.size(), room, self.top);
+            return node.move_to(at);
+        };
+        let below = (room.height - self.anchor.y).max(0.0);
+        let above = opener_top.clamp(0.0, room.height);
+        let height = node.size().height;
+        let x = |node: &layout::Node| self.anchor.x.min(room.width - node.size().width).max(0.0);
+        if height <= below || below >= above {
+            // Below, cut to the room there when it is the larger.
+            let limits = layout::Limits::new(Size::ZERO, Size::new(room.width, below));
+            let node = self
+                .menu
+                .as_widget_mut()
+                .layout(self.tree, renderer, &limits);
+            let at = Point::new(x(&node), self.anchor.y);
+            return node.move_to(at);
+        }
+        let limits = layout::Limits::new(Size::ZERO, Size::new(room.width, above));
+        let node = self
+            .menu
+            .as_widget_mut()
+            .layout(self.tree, renderer, &limits);
+        let at = Point::new(x(&node), opener_top - node.size().height);
         node.move_to(at)
     }
 
@@ -249,6 +442,18 @@ impl overlay::Overlay<Message, Theme, Renderer> for Overlay<'_, '_> {
             cursor,
             &layout.bounds(),
         );
+    }
+
+    /// The menu's rows, for the layout dump of a window with a menu open.
+    fn operate(
+        &mut self,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn iced::advanced::widget::Operation,
+    ) {
+        self.menu
+            .as_widget_mut()
+            .operate(self.tree, layout, renderer, operation);
     }
 
     fn update(

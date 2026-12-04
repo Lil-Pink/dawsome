@@ -18,7 +18,9 @@
 //! hit regions (the rack's rows, the mixer's strips, the Settings page) are drawn and tested by
 //! the canvas itself, and the layout modules' tests and the pixel probes hold those; the toolkit
 //! reports no widget's kind, so two boxes overlapping is no fault here (a stack's layers overlap
-//! by design): two text runs overlapping is; and a tooltip or a menu not open at the shot.
+//! by design): two text runs overlapping is; and a tooltip or a menu not open at the shot. What
+//! the view lays out on the window's top layer (a helper window over the piano roll) is walked
+//! after the rest; a menu's own overlay inside it is not (none is open at a shot).
 
 use std::future::Future;
 use std::path::Path;
@@ -54,11 +56,25 @@ pub(super) fn dump(view: Element<'_, Message>, size: Size, zoom: Zoom, scale_fac
     let node =
         view.as_widget_mut()
             .layout(&mut tree, &renderer, &layout::Limits::new(Size::ZERO, size));
-    let mut paragraphs = Vec::new();
-    collect_paragraphs(&tree, &mut paragraphs);
     let mut walk = Walk::default();
     view.as_widget_mut()
         .operate(&mut tree, Layout::new(&node), &renderer, &mut walk);
+    // What the view puts on the window's top layer and lays out there (a helper window over the
+    // piano roll): walked after the rest, its text measured from the same tree.
+    if let Some(mut overlay) = view.as_widget_mut().overlay(
+        &mut tree,
+        Layout::new(&node),
+        &renderer,
+        &Rectangle::with_size(size),
+        Vector::ZERO,
+    ) {
+        let laid = overlay.as_overlay_mut().layout(&renderer, size);
+        overlay
+            .as_overlay_mut()
+            .operate(Layout::new(&laid), &renderer, &mut walk);
+    }
+    let mut paragraphs = Vec::new();
+    collect_paragraphs(&tree, &mut paragraphs);
     let texts: Vec<Value> = walk
         .texts
         .into_iter()
@@ -131,7 +147,9 @@ impl Walk {
         let path = self
             .levels
             .iter()
-            .map(|(count, _)| (count - 1).to_string())
+            // Saturating: an overlay's wrappers (a group of layers) go a level deeper without
+            // reporting a widget at the level they leave, whose count is then 0.
+            .map(|(count, _)| count.saturating_sub(1).to_string())
             .collect::<Vec<_>>()
             .join(".");
         (path, scrolled)

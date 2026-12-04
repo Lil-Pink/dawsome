@@ -894,6 +894,10 @@ impl App {
         // The parameter window shows a plugin of the session going (another document's
         // channel 1 is another plugin, if any).
         self.close_params();
+        // No load, mark or capture of the last document's reaches this one's plugin of the
+        // same channel or slot.
+        self.presets.forget_loads();
+        self.captures.clear();
         // The sample editor shows a sound of the document going.
         self.close_sample_editor();
         // The Jam's prompt and window list the document's channels.
@@ -1067,12 +1071,30 @@ impl App {
 
     /// Every view back to the start for a new document, at the sizes the panels have now.
     fn reset_views(&mut self) {
+        // A helper window open over the old roll goes unapplied, with the notes it held: its
+        // Apply would otherwise act on nothing in the new document.
+        self.close_helper();
+        self.close_quantize();
         let project = self.session.project();
         let step = dawsome_engine::time::step_to_ticks(1, project.ppq);
         self.pattern = project.patterns.keys().next().copied();
         self.selected_channel = project.channels.keys().next().copied();
-        // The roll's zoom is the user's, not the document's: it stays.
+        // The roll's zoom is the user's, not the document's: it stays; so do the helper windows'
+        // last applied choices (Quantize's, Chord's, Arpeggiate's, Strum's), kept for the
+        // session and never saved.
+        let kept = (
+            self.roll.quantize,
+            self.roll.chord,
+            self.roll.arpeggio,
+            self.roll.strum,
+        );
         self.roll = Roll::new(step, self.roll.grid_size()).with_zoom(self.roll.view.zoom);
+        (
+            self.roll.quantize,
+            self.roll.chord,
+            self.roll.arpeggio,
+            self.roll.strum,
+        ) = kept;
         // The playlist's lanes and zoom and the mixer's height are the user's, not the
         // document's: they stay.
         let lanes = self.arranger.lanes();
@@ -1232,9 +1254,11 @@ mod tests {
             quantize: true,
             count_in: true,
             save_to: None,
+            load_preset: None,
             stream_threshold: None,
             midi_events: None,
             cache_dir: None,
+            vst3_presets: Vec::new(),
             dump_notes_at: None,
             midi_out_log: None,
         }
@@ -1584,9 +1608,11 @@ mod tests {
                 quantize: true,
                 count_in: true,
                 save_to: None,
+                load_preset: None,
                 stream_threshold: None,
                 midi_events: None,
                 cache_dir: None,
+                vst3_presets: Vec::new(),
                 dump_notes_at: None,
                 midi_out_log: None,
             };

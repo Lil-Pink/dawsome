@@ -21,6 +21,8 @@ use clack_extensions::note_ports::{NoteDialects, NotePortInfoBuffer, PluginNoteP
 use clack_extensions::params::{ParamInfoBuffer, ParamInfoFlags, PluginParams};
 #[cfg(unix)]
 use clack_extensions::posix_fd::{FdFlags, PluginPosixFd};
+use clack_extensions::preset_discovery::prelude::Location;
+use clack_extensions::preset_discovery::PluginPresetLoad;
 use clack_extensions::state::PluginState;
 use clack_extensions::timer::PluginTimer;
 use clack_host::prelude::{
@@ -28,7 +30,8 @@ use clack_host::prelude::{
 };
 use clack_host::utils::ClapId;
 use dawsome_engine::processor::{
-    Captured, Editor, HostError, HostNotice, NoticeKind, PluginParam, Processor, ProcessorHost,
+    Captured, Editor, HostError, HostNotice, NoticeKind, PluginParam, PresetAt, Processor,
+    ProcessorHost,
 };
 use dawsome_engine::project::{ProcessorOwner, ProcessorRef};
 use dawsome_engine::realtime::BLOCK_FRAMES;
@@ -83,6 +86,7 @@ struct Extensions {
     fd: Option<PluginPosixFd>,
     audio_ports: Option<PluginAudioPorts>,
     note_ports: Option<PluginNotePorts>,
+    preset_load: Option<PluginPresetLoad>,
 }
 
 /// An open plugin interface.
@@ -521,6 +525,7 @@ fn query_extensions(plugin: &PluginInstance<DawsomeHost>) -> Extensions {
         fd: shared.get_extension(),
         audio_ports: shared.get_extension(),
         note_ports: shared.get_extension(),
+        preset_load: shared.get_extension(),
     }
 }
 
@@ -843,6 +848,64 @@ impl ProcessorHost for ClapHost {
         .unwrap_or(Err(HostError::Missing))
     }
 
+    fn initial_state(&self, owner: ProcessorOwner) -> Option<String> {
+        self.with_instance(owner, |instance| {
+            instance.initial.as_ref().map(|bytes| BASE64.encode(bytes))
+        })
+        .flatten()
+    }
+
+    // Not `forget_own_load` after it: a preset is the user's change, which the app captures.
+    fn load_preset(&self, owner: ProcessorOwner, at: &PresetAt) -> Result<(), HostError> {
+        let text = |value: &Option<String>| {
+            value
+                .as_deref()
+                .map(CString::new)
+                .transpose()
+                .map_err(|_| HostError::Failed("the preset's name holds a zero byte".into()))
+        };
+        let (path, key) = (text(&at.path)?, text(&at.key)?);
+        let location = match &path {
+            Some(path) => Location::File {
+                path: path.as_c_str(),
+            },
+            None => Location::Plugin,
+        };
+        let late = self.with_instance(owner, |instance| {
+            let presets = instance
+                .extensions
+                .preset_load
+                .ok_or_else(|| HostError::Failed("it cannot load presets".into()))?;
+            // An error reported before this call is not this load's; it was told at its tick.
+            instance
+                .plugin
+                .access_handler(|main| main.take_preset_error());
+            let loaded = presets.load_from_location(
+                &instance.plugin.plugin_handle(),
+                location,
+                key.as_deref(),
+            );
+            let error = instance
+                .plugin
+                .access_handler(|main| main.take_preset_error());
+            match (loaded, error) {
+                (Ok(()), error) => Ok(error),
+                (Err(_), error) => Err(HostError::Failed(
+                    error.unwrap_or_else(|| "it could not load the preset".into()),
+                )),
+            }
+        });
+        // Taken, though it reported an error: the document follows the plugin, and the user
+        // is told.
+        if let Some(message) = late.unwrap_or(Err(HostError::Missing))? {
+            self.inner.pending.borrow_mut().push(HostNotice {
+                owner,
+                kind: NoticeKind::PresetProblem(message),
+            });
+        }
+        Ok(())
+    }
+
     fn keep_windows_above(&self, above: bool) {
         if self.inner.above.replace(above) == above {
             return;
@@ -970,6 +1033,14 @@ impl ProcessorHost for ClapHost {
                 if Signals::take(flag) {
                     notices.push(HostNotice { owner, kind });
                 }
+            }
+            if Signals::take(&instance.signals.preset_news) {
+                let (loads, error) = instance
+                    .plugin
+                    .access_handler(|main| main.take_preset_news());
+                let loaded = loads.into_iter().map(NoticeKind::PresetLoaded);
+                let problem = error.map(NoticeKind::PresetProblem);
+                notices.extend(loaded.chain(problem).map(|kind| HostNotice { owner, kind }));
             }
         }
         // Instances released, or whose session is over, once their audio half has been

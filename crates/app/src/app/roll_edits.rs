@@ -9,7 +9,10 @@ use dawsome_engine::time::{Ticks, SWING_RANGE};
 
 use super::App;
 use crate::ui::note_gesture::{snap_down, Target};
-use crate::ui::roll::{NoteEdit, QuantizeMerges, QuantizeMessage, Roll};
+use crate::ui::roll::{
+    left_and_merged, ArpLine, ArpMessage, ChordLine, ChordMessage, HelperForm, NoteEdit,
+    QuantizeMerges, QuantizeMessage, Roll, StrumLine, StrumMessage,
+};
 
 impl App {
     /// Carries out `edit` on the piano roll's notes, while it is open.
@@ -53,6 +56,33 @@ impl App {
             | NoteEdit::Reverse
             | NoteEdit::Invert
             | NoteEdit::Humanize => self.roll.operate(&target, edit),
+            NoteEdit::ScaleStep(up) => {
+                let scale = self.roll.chord_scale(self.session.project().key);
+                let name = if up {
+                    "Scale step up"
+                } else {
+                    "Scale step down"
+                };
+                match scale.map(|scale| self.roll.scale_step_commit(&target, scale, up)) {
+                    Some(Ok(stepped)) => {
+                        if let Some(commit) = stepped.commit {
+                            self.commit_notes_named(commit, Some(name));
+                        }
+                        // The notes it did not move, as Strum's line says them; the toolbar cuts
+                        // the notice short when the window is narrow.
+                        if let Some(counts) = left_and_merged(stepped.left, stepped.merged) {
+                            self.notice = Some(format!("{name}: {counts}"));
+                        }
+                    }
+                    Some(Err(_)) => {
+                        let edge = if up { "above key 127" } else { "below key 0" };
+                        self.notice = Some(format!("No note moved: one would go {edge}."));
+                    }
+                    // No Scale on the roll and no key (the rows are greyed).
+                    None => {}
+                }
+                return;
+            }
         };
         if let Some(commit) = commit {
             self.commit_notes(commit);
@@ -67,10 +97,12 @@ impl App {
         match message {
             QuantizeMessage::Open => {
                 self.roll.menu = None;
+                // One helper window at a time: the Chord or Arpeggiate window goes unapplied.
+                self.helper = None;
                 *form = Some(self.roll.quantize);
                 let target =
                     Target::of(self.session.project(), self.pattern, self.selected_channel);
-                self.roll.hold_quantize_originals(target.as_ref());
+                self.roll.hold_originals(target.as_ref(), false);
             }
             QuantizeMessage::Grid(grid) => form.iter_mut().for_each(|form| form.grid = grid),
             QuantizeMessage::Strength(value) => {
@@ -91,15 +123,232 @@ impl App {
                 };
                 self.roll.quantize = chosen;
                 self.note_command(|roll, target| roll.quantize_commit(target, chosen));
-                self.roll.drop_quantize_originals();
+                self.roll.drop_originals();
             }
         }
     }
 
     /// Puts the Quantize dialog away unapplied, with the notes it held: whether it was open.
     pub(super) fn close_quantize(&mut self) -> bool {
-        self.roll.drop_quantize_originals();
+        self.roll.drop_originals();
         self.quantize_form.take().is_some()
+    }
+
+    /// The Chord window: opened with the last choice applied, changed (the roll previewing it
+    /// on the notes as they were when it opened), applied as one undo step named "Chord" (the
+    /// choice kept for the next opening), or put away. Applying while the cap refuses the
+    /// preview does nothing: the window stays, its line saying why.
+    pub(super) fn chord_message(&mut self, message: ChordMessage) {
+        let form = match self.helper.as_mut() {
+            Some(HelperForm::Chord(form)) => Some(form),
+            _ => None,
+        };
+        match message {
+            ChordMessage::Open => self.open_helper(HelperForm::Chord(self.roll.chord)),
+            ChordMessage::InKey(on) => form.into_iter().for_each(|form| form.in_key = on),
+            ChordMessage::Stack(stack) => form.into_iter().for_each(|form| form.stack = stack),
+            ChordMessage::Shape(shape) => form.into_iter().for_each(|form| form.shape = shape),
+            ChordMessage::Inversion(n) => form.into_iter().for_each(|form| form.inversion = n),
+            ChordMessage::Voicing(open) => form.into_iter().for_each(|form| form.open = open),
+            ChordMessage::Close => {
+                self.close_helper();
+            }
+            ChordMessage::Apply => {
+                let Some(&mut form) = form else {
+                    return;
+                };
+                if self.chord_line().is_some_and(|line| line.refused.is_some()) {
+                    return;
+                }
+                self.helper = None;
+                self.roll.chord = form;
+                let key = self.session.project().key;
+                self.note_command_named(Some("Chord"), |roll, target| {
+                    roll.chord_commit(target, form, key)
+                });
+                self.roll.drop_originals();
+            }
+        }
+    }
+
+    /// Opens the Chord window at start, for a scripted run's shot (`--chord-window`).
+    pub fn show_chord_at_start(&mut self) {
+        self.chord_message(ChordMessage::Open);
+    }
+
+    /// Opens the Arpeggiate window at start, for a scripted run's shot
+    /// (`--arpeggiate-window`).
+    pub fn show_arpeggiate_at_start(&mut self) {
+        self.arpeggiate_message(ArpMessage::Open);
+    }
+
+    /// Opens the Strum window at start, for a scripted run's shot (`--strum-window`).
+    pub fn show_strum_at_start(&mut self) {
+        self.strum_message(StrumMessage::Open);
+    }
+
+    /// The Strum window: opened with the last choice applied, changed (the roll previewing it
+    /// on the notes as they were when it opened), applied as one undo step named "Strum" (the
+    /// choice kept for the next opening), or put away. Applying while the cap refuses the
+    /// preview does nothing: the window stays, its line saying why.
+    pub(super) fn strum_message(&mut self, message: StrumMessage) {
+        use dawsome_engine::notes::{CURVE_RANGE, DELAY_RANGE};
+        let form = match self.helper.as_mut() {
+            Some(HelperForm::Strum(form)) => Some(form),
+            _ => None,
+        };
+        match message {
+            StrumMessage::Open => self.open_helper(HelperForm::Strum(self.roll.strum)),
+            StrumMessage::Direction(direction) => {
+                form.into_iter().for_each(|f| f.direction = direction);
+            }
+            StrumMessage::Delay(delay) => form
+                .into_iter()
+                .for_each(|f| f.delay = delay.clamp(*DELAY_RANGE.start(), *DELAY_RANGE.end())),
+            StrumMessage::Curve(curve) => form
+                .into_iter()
+                .for_each(|f| f.curve = curve.clamp(*CURVE_RANGE.start(), *CURVE_RANGE.end())),
+            StrumMessage::KeepEnds(on) => form.into_iter().for_each(|f| f.keep_ends = on),
+            StrumMessage::Close => {
+                self.close_helper();
+            }
+            StrumMessage::Apply => {
+                let Some(&mut form) = form else {
+                    return;
+                };
+                if self.strum_line().is_some_and(|line| line.refused.is_some()) {
+                    return;
+                }
+                self.helper = None;
+                self.roll.strum = form;
+                self.note_command_named(Some("Strum"), |roll, target| {
+                    roll.strum_commit(target, form)
+                });
+                self.roll.drop_originals();
+            }
+        }
+    }
+
+    /// The open Strum window's line under its controls; none while it is closed or the roll
+    /// shows another pattern or channel than the one it opened on.
+    pub(super) fn strum_line(&self) -> Option<StrumLine> {
+        let Some(HelperForm::Strum(form)) = self.helper else {
+            return None;
+        };
+        let target = Target::of(self.session.project(), self.pattern, self.selected_channel)?;
+        let previewed = self.roll.strum_preview(&target, form)?;
+        Some(StrumLine {
+            chords: previewed.chords,
+            left: previewed.left,
+            merged: previewed.merged,
+            refused: previewed.refused,
+        })
+    }
+
+    /// Opens the helper window `form` (Chord, Arpeggiate, Strum) on the roll's pattern and
+    /// channel: the notes menu goes, Quantize and any other helper window go unapplied, and the
+    /// notes it acts on are held (with nothing selected, those starting inside the pattern).
+    fn open_helper(&mut self, form: HelperForm) {
+        self.roll.menu = None;
+        self.close_quantize();
+        self.helper = Some(form);
+        let target = Target::of(self.session.project(), self.pattern, self.selected_channel);
+        self.roll.hold_originals(target.as_ref(), true);
+    }
+
+    /// The Arpeggiate window: opened with the last choice applied, changed (the roll previewing
+    /// it on the notes as they were when it opened), applied as one undo step named "Arpeggiate"
+    /// (the choice, Random's seed with it, kept for the next opening), or put away. Applying
+    /// while the cap refuses the preview does nothing: the window stays, its line saying why.
+    pub(super) fn arpeggiate_message(&mut self, message: ArpMessage) {
+        use dawsome_engine::notes::{GATE_RANGE, OCTAVE_RANGE};
+        let form = match self.helper.as_mut() {
+            Some(HelperForm::Arpeggiate(form)) => Some(form),
+            _ => None,
+        };
+        match message {
+            ArpMessage::Open => self.open_helper(HelperForm::Arpeggiate(self.roll.arpeggio)),
+            ArpMessage::Pattern(pattern) => form.into_iter().for_each(|f| f.pattern = pattern),
+            ArpMessage::Rate(rate) => form.into_iter().for_each(|f| f.rate = rate),
+            ArpMessage::Gate(gate) => form
+                .into_iter()
+                .for_each(|f| f.gate = gate.clamp(*GATE_RANGE.start(), *GATE_RANGE.end())),
+            ArpMessage::Octaves(octaves) => form.into_iter().for_each(|f| {
+                f.octaves = octaves.clamp(*OCTAVE_RANGE.start(), *OCTAVE_RANGE.end());
+            }),
+            ArpMessage::Reroll => form
+                .into_iter()
+                .for_each(|f| f.seed = f.seed.wrapping_add(1)),
+            ArpMessage::Close => {
+                self.close_helper();
+            }
+            ArpMessage::Apply => {
+                let Some(&mut form) = form else {
+                    return;
+                };
+                if self
+                    .arpeggio_line()
+                    .is_some_and(|line| line.refused.is_some())
+                {
+                    return;
+                }
+                self.helper = None;
+                self.roll.arpeggio = form;
+                self.note_command_named(Some("Arpeggiate"), |roll, target| {
+                    roll.arpeggio_commit(target, form)
+                });
+                self.roll.drop_originals();
+            }
+        }
+    }
+
+    /// The open Arpeggiate window's line under its controls; none while it is closed or the
+    /// roll shows another pattern or channel than the one it opened on.
+    pub(super) fn arpeggio_line(&self) -> Option<ArpLine> {
+        let Some(HelperForm::Arpeggiate(form)) = self.helper else {
+            return None;
+        };
+        let target = Target::of(self.session.project(), self.pattern, self.selected_channel)?;
+        let previewed = self.roll.arpeggio_preview(&target, form)?;
+        Some(ArpLine {
+            chords: previewed.chords,
+            left: previewed.left,
+            short: previewed.short,
+            refused: previewed.refused,
+        })
+    }
+
+    /// Puts the open helper window (Chord, Arpeggiate) away unapplied, with the notes it held:
+    /// whether one was open.
+    pub(super) fn close_helper(&mut self) -> bool {
+        if self.helper.take().is_none() {
+            return false;
+        }
+        self.roll.drop_originals();
+        true
+    }
+
+    /// The open Chord window's line under its controls; none while it is closed or the roll
+    /// shows another pattern or channel than the one it opened on.
+    pub(super) fn chord_line(&self) -> Option<ChordLine> {
+        let Some(HelperForm::Chord(form)) = self.helper else {
+            return None;
+        };
+        let project = self.session.project();
+        let target = Target::of(project, self.pattern, self.selected_channel)?;
+        let previewed = self.roll.chord_preview(&target, form, project.key)?;
+        Some(ChordLine {
+            chords: previewed.chords,
+            left: previewed.left,
+            blocked: previewed.blocked,
+            refused: previewed.refused,
+        })
+    }
+
+    /// Whether the Chord window can stack in a key: the strip's Scale or the project's key is
+    /// set.
+    pub(super) fn chord_keyed(&self) -> bool {
+        self.roll.chord_scale(self.session.project().key).is_some()
     }
 
     /// How many notes the open Quantize dialog's preview merges, for its line under the
@@ -142,8 +391,12 @@ mod tests {
     use crate::keys::NoteLayout;
     use crate::ui::hint::{Hover, HoverMessage, RollPart};
     use crate::ui::layout::TOOLBAR_HEIGHT;
+    use crate::ui::note_gesture::Target;
     use crate::ui::piano_layout::GRID_TOP;
-    use crate::ui::roll::{NoteEdit, QuantizeGrid, QuantizeMessage, RollMessage};
+    use crate::ui::roll::{
+        ArpMessage, ChordMessage, HelperForm, NoteEdit, QuantizeGrid, QuantizeMessage, RollMessage,
+        StrumMessage,
+    };
 
     const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures");
 
@@ -1077,13 +1330,54 @@ mod tests {
         assert_eq!(lead(&app), [A]);
         assert_eq!(app.roll.menu, None);
         for row in [NoteRow::Cut, NoteRow::Copy, NoteRow::Delete, NoteRow::Paste] {
-            assert!(note_row_message(row, false, false).is_none(), "{row:?}");
+            assert!(
+                note_row_message(row, false, false, true).is_none(),
+                "{row:?}"
+            );
         }
-        assert!(note_row_message(NoteRow::Paste, false, true).is_some());
-        assert!(note_row_message(NoteRow::Legato, false, false).is_some());
+        assert!(note_row_message(NoteRow::Paste, false, true, true).is_some());
+        assert!(note_row_message(NoteRow::Legato, false, false, true).is_some());
+        // The scale steps are dim with no Scale on the roll and no key.
+        for row in [NoteRow::ScaleUp, NoteRow::ScaleDown] {
+            assert!(
+                note_row_message(row, false, false, false).is_none(),
+                "{row:?}"
+            );
+            assert!(
+                note_row_message(row, false, false, true).is_some(),
+                "{row:?}"
+            );
+        }
         let _ = app.update(Message::Roll(RollMessage::MenuButton));
-        let opened = app.roll.menu.expect("opened by the button");
-        assert!(opened.y == 0.0 && opened.x > 700.0, "{opened:?}");
+        assert!(
+            app.roll.menu.is_some() && app.roll.menu_on_button,
+            "opened by the button"
+        );
+        // It hangs under the Notes button from its left edge (before 0.1.9 it opened at the
+        // strip's right end, wherever the button was): the first row's words start within the
+        // two paddings' difference of the button's, below them.
+        let dump = roll_window_dump(&app, Size::new(1000.0, 600.0));
+        let at = |words: &str| {
+            runs(&dump)
+                .into_iter()
+                .find(|run| run.0 == words)
+                .map(|(_, x, y, _, _)| (x, y))
+                .unwrap_or_else(|| panic!("{words} laid out"))
+        };
+        // Its rows are NoteRow::ON_BUTTON's, from Quantize… (0.1.9: Cut, Copy, Paste,
+        // Duplicate and Delete are the right press's menu's alone).
+        let (button, row) = (at("Notes"), at("Quantize\u{2026}"));
+        assert!(
+            (row.0 - button.0).abs() <= 12.0 && row.1 > button.1,
+            "{button:?} {row:?}"
+        );
+        for gone in ["Cut", "Copy", "Paste", "Duplicate", "Delete"] {
+            assert!(
+                runs(&dump).iter().all(|run| run.0 != gone),
+                "{gone} is not on the button's menu"
+            );
+        }
+        assert!(row.0 < 700.0, "not at the strip's right end: {row:?}");
         let mut window = Window::new(&app);
         let [shown] = window.overlays(&app)[..] else {
             panic!("one menu");
@@ -1563,5 +1857,1340 @@ mod tests {
         window.press_named(&mut app, Named::ArrowUp, Code::ArrowUp);
         assert_eq!(lead(&app), [A, B], "nothing edited");
         assert_eq!(app.browse.model.search, "ki");
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // The Chord window (gen_p46_expected.py): p46_chord_shot.json, C major, single notes on
+    // one channel (60 and 69 at 0, 65 at 192, 67 at 288), nothing selected, so the window acts
+    // on the whole channel. Expected documents come from the generator's case
+    // "shot_whole_channel".
+    // ---------------------------------------------------------------------------------------
+
+    /// The generator's case `name`.
+    fn p46_case(name: &str) -> serde_json::Value {
+        let text = std::fs::read_to_string(Path::new(FIXTURES).join("p46_expected.json"))
+            .expect("p46_expected.json (run gen_p46_expected.py --write tests/fixtures)");
+        let expected: serde_json::Value = serde_json::from_str(&text).expect("parses");
+        expected["cases"][name].clone()
+    }
+
+    /// p46_chord_shot.json with the piano roll open on its channel, nothing selected.
+    fn chord_shot() -> (App, Player) {
+        let (mut app, player) = app_on(&Path::new(FIXTURES).join("p46_chord_shot.json"));
+        let _ = app.update(Message::TogglePanel(Panel::PianoRoll));
+        assert!(app.panels.piano_roll && app.roll.selection.is_empty());
+        (app, player)
+    }
+
+    fn send_chord(app: &mut App, message: ChordMessage) {
+        let _ = app.update(Message::Chord(message));
+    }
+
+    fn chord_form(app: &App) -> Option<crate::ui::roll::ChordForm> {
+        match app.helper {
+            Some(HelperForm::Chord(form)) => Some(form),
+            _ => None,
+        }
+    }
+
+    fn chord_words(app: &App) -> Option<String> {
+        app.chord_line().map(|line| line.to_string())
+    }
+
+    // Opened from the notes menu's row, the window previews the in-key triads on the notes as
+    // they were (the originals faint), the document untouched; Apply writes the generator's
+    // document as one undo step named "Chord", which undoes to the bytes before and redoes.
+    #[test]
+    fn the_chord_window_previews_then_applies_the_generators_document_as_one_step() {
+        use crate::ui::hint::NoteRow;
+        use crate::ui::piano_roll::note_row_message;
+        let (mut app, _player) = chord_shot();
+        let case = p46_case("shot_whole_channel");
+        let before = document(&app);
+        assert_eq!(before, case["before"].as_str().expect("before"));
+        let steps = app.session.history().undo_len();
+        let open = note_row_message(NoteRow::Chord, false, false, true).expect("acts");
+        let _ = app.update(open);
+        assert_eq!(chord_form(&app), Some(Default::default()));
+        let place = |notes: &serde_json::Value| -> Vec<(i64, i64, u8)> {
+            let mut placed: Vec<_> = notes
+                .as_array()
+                .expect("notes")
+                .iter()
+                .map(|note| {
+                    let key = note.get("key").and_then(serde_json::Value::as_u64);
+                    let key = u8::try_from(key.unwrap_or(60)).expect("a key");
+                    (
+                        note["tick"].as_i64().expect("tick"),
+                        note["length"].as_i64().expect("len"),
+                        key,
+                    )
+                })
+                .collect();
+            placed.sort_by_key(|&(start, _, key)| (start, key));
+            placed
+        };
+        let after: serde_json::Value =
+            serde_json::from_str(case["after"].as_str().expect("after")).expect("parses");
+        let (shown, faint) = app.piano_roll().drawn();
+        assert_eq!(shown, place(&after["patterns"][0]["notes"]));
+        assert_eq!(faint, place(&case["inverse"]["add"]));
+        assert_eq!(document(&app), before, "a preview writes nothing");
+        assert_eq!(chord_words(&app).as_deref(), Some("3 chords."));
+        send_chord(&mut app, ChordMessage::Apply);
+        assert_eq!(app.helper, None);
+        assert_eq!(document(&app), case["after"].as_str().expect("after"));
+        assert_eq!(app.session.history().undo_len(), steps + 1);
+        assert_eq!(app.session.history().undo_name(), Some("Chord"));
+        undo_redo_round_trip(&mut app, &before);
+    }
+
+    // One helper window at a time: Chord opened over Quantize puts Quantize away unapplied, and
+    // Quantize over Chord the same; Close and Esc put Chord away; nothing is written. The choice
+    // is kept for the next opening only once applied, as Quantize's is.
+    #[test]
+    fn one_helper_window_at_a_time_and_the_choice_kept_once_applied() {
+        use dawsome_engine::notes::Stack;
+        let (mut app, _player) = chord_shot();
+        let before = document(&app);
+        send_quantize(&mut app, QuantizeMessage::Open);
+        send_chord(&mut app, ChordMessage::Open);
+        assert!(app.quantize_form.is_none() && app.helper.is_some());
+        send_quantize(&mut app, QuantizeMessage::Open);
+        assert!(app.quantize_form.is_some() && app.helper.is_none());
+        send_chord(&mut app, ChordMessage::Open);
+        send_chord(&mut app, ChordMessage::Stack(Stack::Seventh));
+        send_chord(&mut app, ChordMessage::Close);
+        assert_eq!(app.helper, None);
+        send_chord(&mut app, ChordMessage::Open);
+        assert_eq!(chord_form(&app).map(|form| form.stack), Some(Stack::Triad));
+        let _ = app.update(Message::ClearSelection);
+        assert_eq!(app.helper, None, "Esc closes it");
+        assert_eq!(document(&app), before);
+        send_chord(&mut app, ChordMessage::Open);
+        send_chord(&mut app, ChordMessage::Stack(Stack::Seventh));
+        send_chord(&mut app, ChordMessage::Inversion(3));
+        send_chord(&mut app, ChordMessage::Apply);
+        send_chord(&mut app, ChordMessage::Open);
+        let form = chord_form(&app).expect("open");
+        assert_eq!((form.stack, form.inversion), (Stack::Seventh, 3));
+    }
+
+    // Which scale: the roll's Scale wins over the project's key (C major pentatonic leaves F,
+    // outside it, as it is); with neither, In key is not offered and the shape is used.
+    #[test]
+    fn the_chord_window_stacks_in_the_rolls_scale_then_the_key_else_shapes() {
+        use crate::ui::scale::{Root, Scale, ScaleMode};
+        use dawsome_engine::edit::Edit;
+        use dawsome_engine::notes::Shape;
+        let (mut app, _player) = chord_shot();
+        app.roll.scale = Scale {
+            root: Root(0),
+            mode: ScaleMode::MajorPentatonic,
+        };
+        send_chord(&mut app, ChordMessage::Open);
+        assert_eq!(
+            chord_words(&app).as_deref(),
+            Some("2 chords. 1 note outside the key left as it is.")
+        );
+        assert!(app.chord_keyed());
+        app.roll.scale = Scale::default();
+        app.commit(Edit::SetKey { key: None });
+        assert!(!app.chord_keyed());
+        send_chord(&mut app, ChordMessage::Shape(Shape::Minor));
+        assert_eq!(chord_words(&app).as_deref(), Some("3 chords."));
+        send_chord(&mut app, ChordMessage::Apply);
+        assert_eq!(
+            lead_of_shot(&app)[..3],
+            [(0, 192, 60), (0, 192, 63), (0, 192, 67)]
+        );
+    }
+
+    fn lead_of_shot(app: &App) -> Vec<(i64, i64, u8)> {
+        notes_of(app, 1, 1)
+    }
+
+    // A change from elsewhere while the window is open: the preview works from the originals
+    // still there (Quantize's rule), so a note deleted meanwhile is neither chorded nor named
+    // by the edit; on another channel the window shows nothing and Apply does nothing. The
+    // preview is kept while nothing it reads changes, and worked out again when the notes do.
+    #[test]
+    fn the_chord_preview_follows_changes_from_elsewhere_and_is_kept_between_draws() {
+        use dawsome_engine::edit::Edit;
+        use dawsome_engine::project::Note;
+        let (mut app, _player) = chord_shot();
+        send_chord(&mut app, ChordMessage::Open);
+        let form = chord_form(&app).expect("open");
+        let preview = |app: &App| {
+            let project = app.session.project();
+            let target = Target::of(project, app.pattern, app.selected_channel).expect("target");
+            app.roll
+                .chord_preview(&target, form, project.key)
+                .expect("previews")
+        };
+        let first = preview(&app);
+        assert!(
+            std::sync::Arc::ptr_eq(&first, &preview(&app)),
+            "kept between draws"
+        );
+        app.commit(Edit::ReplaceNotes {
+            pattern: PatternId(1),
+            remove: vec![Note {
+                channel: ChannelId(1),
+                start: Ticks(192),
+                length: Ticks(96),
+                velocity: 0.75,
+                key: 65,
+            }],
+            add: vec![],
+        });
+        assert!(
+            !std::sync::Arc::ptr_eq(&first, &preview(&app)),
+            "worked out again"
+        );
+        assert_eq!(chord_words(&app).as_deref(), Some("2 chords."));
+        send_chord(&mut app, ChordMessage::Apply);
+        assert_eq!(
+            lead_of_shot(&app),
+            [
+                (0, 192, 60),
+                (0, 192, 64),
+                (0, 192, 67),
+                (288, 96, 67),
+                (288, 96, 71),
+                (288, 96, 74)
+            ]
+        );
+        app.selected_channel = Some(ChannelId(2));
+        send_chord(&mut app, ChordMessage::Open);
+        app.selected_channel = Some(ChannelId(1));
+        assert_eq!(chord_words(&app), None, "opened on another channel");
+        let steps = app.session.history().undo_len();
+        send_chord(&mut app, ChordMessage::Apply);
+        assert_eq!(app.session.history().undo_len(), steps);
+    }
+
+    // The cap: 5001 roots of a Seventh would put in 20004 notes; the line says so and Apply
+    // does nothing, the window staying; a Triad's 15003 apply.
+    #[test]
+    fn the_chord_window_refuses_past_the_cap_with_a_line() {
+        use dawsome_engine::edit::Edit;
+        use dawsome_engine::notes::Stack;
+        use dawsome_engine::project::Note;
+        let (mut app, _player) = chord_shot();
+        let pattern = PatternId(1);
+        let old = app.session.project().patterns[&pattern].notes.clone();
+        let roots = (0..5001)
+            .map(|tick| Note {
+                channel: ChannelId(1),
+                start: Ticks(tick),
+                length: Ticks(1),
+                velocity: 0.75,
+                key: 60,
+            })
+            .collect();
+        app.commit(Edit::Transaction(vec![
+            Edit::ReplaceNotes {
+                pattern,
+                remove: old,
+                add: roots,
+            },
+            Edit::SetPatternBars { pattern, bars: 14 },
+        ]));
+        send_chord(&mut app, ChordMessage::Open);
+        send_chord(&mut app, ChordMessage::Stack(Stack::Seventh));
+        assert_eq!(
+            chord_words(&app).as_deref(),
+            Some("20004 notes would go in: one Apply puts in at most 20000.")
+        );
+        let steps = app.session.history().undo_len();
+        send_chord(&mut app, ChordMessage::Apply);
+        assert!(app.helper.is_some(), "the window stays");
+        assert_eq!(app.session.history().undo_len(), steps);
+        send_chord(&mut app, ChordMessage::Stack(Stack::Triad));
+        send_chord(&mut app, ChordMessage::Apply);
+        assert_eq!(lead_of_shot(&app).len(), 15003);
+        assert_eq!(app.session.history().undo_name(), Some("Chord"));
+    }
+
+    // The notes menu with Chord…, Arpeggiate…, Strum… and the two scale steps: 17 rows on a
+    // right press, 17 · 26 + 2 · 4 = 450 px; the Notes button's the same less Cut, Copy, Paste,
+    // Duplicate and Delete (0.1.9), in the same order: 12 rows, 12 · 26 + 2 · 4 = 320 px.
+    // Chord's and Arpeggiate's labels no wider than "Chop at snap", and every label inside the
+    // menu's width less its rows' padding (10 a side) and its scroll bar's 4 px.
+    #[test]
+    fn the_chord_row_fits_the_notes_menu() {
+        use crate::ui::fonts::size;
+        use crate::ui::hint::NoteRow;
+        use crate::ui::menu;
+        use crate::ui::piano_roll::NOTE_MENU_WIDTH;
+        use crate::ui::text_fit::text_width;
+        assert_eq!(NoteRow::ALL.len(), 17);
+        let height = NoteRow::ALL.len() as f32 * menu::ROW_HEIGHT + 2.0 * menu::PADDING;
+        assert_eq!(height, 450.0);
+        let clipboard = [
+            NoteRow::Cut,
+            NoteRow::Copy,
+            NoteRow::Paste,
+            NoteRow::Duplicate,
+            NoteRow::Delete,
+        ];
+        let rest: Vec<NoteRow> = NoteRow::ALL
+            .into_iter()
+            .filter(|row| !clipboard.contains(row))
+            .collect();
+        assert_eq!(NoteRow::ON_BUTTON[..], rest[..]);
+        let height = NoteRow::ON_BUTTON.len() as f32 * menu::ROW_HEIGHT + 2.0 * menu::PADDING;
+        assert_eq!(height, 320.0);
+        let widest = |row: NoteRow| text_width(row.label(), size::BODY);
+        assert!(widest(NoteRow::Chord) <= widest(NoteRow::Chop));
+        assert!(widest(NoteRow::Arpeggiate) <= widest(NoteRow::Chop));
+        for row in NoteRow::ALL {
+            assert!(
+                widest(row) <= NOTE_MENU_WIDTH - 2.0 * 10.0 - 4.0,
+                "{row:?}: {}",
+                widest(row)
+            );
+        }
+    }
+
+    /// `app`'s piano roll as the roll's own window lays it out, `size` big, dumped offscreen.
+    fn roll_window_dump(app: &App, size: Size) -> serde_json::Value {
+        super::super::layout_dump::dump(
+            app.panel_window_view(Panel::PianoRoll),
+            size,
+            crate::zoom::Zoom::DEFAULT,
+            1.0,
+        )
+    }
+
+    /// The dump's text runs as (text, x, y, height, scrolled).
+    fn runs(dump: &serde_json::Value) -> Vec<(String, f32, f32, f32, bool)> {
+        dump["texts"]
+            .as_array()
+            .expect("texts")
+            .iter()
+            .map(|run| {
+                let at = |field: &str| run[field].as_f64().expect("a number") as f32;
+                (
+                    run["text"].as_str().expect("text").to_owned(),
+                    at("x"),
+                    at("y"),
+                    at("height"),
+                    run["scrolled"].as_bool().expect("scrolled"),
+                )
+            })
+            .collect()
+    }
+
+    // The Notes button's menu (12 rows, 320 px) in the roll's own window at its
+    // least, 608 x 224 (ROLL_WINDOW_MIN_WIDTH, MIN_ROLL_HEIGHT): every row is laid out, each
+    // either inside the window or in the menu's scrolling rows, and some of them scroll.
+    #[test]
+    fn every_notes_menu_row_is_in_reach_at_the_rolls_least_size() {
+        use crate::ui::hint::NoteRow;
+        let (mut app, _player) = chord_shot();
+        let _ = app.update(Message::Roll(RollMessage::MenuButton));
+        assert!(app.roll.menu.is_some());
+        let least = Size::new(
+            crate::desktop::ROLL_WINDOW_MIN_WIDTH,
+            crate::ui::panels::MIN_ROLL_HEIGHT,
+        );
+        let runs = runs(&roll_window_dump(&app, least));
+        // Under its Notes button, never over it: the menu (320 px) fits neither below nor above
+        // it here, so it takes the room below, its rows scrolling (it covered the button when it
+        // ended on the window's foot).
+        let run_of = |words: &str| {
+            runs.iter()
+                .find(|run| run.0 == words)
+                .unwrap_or_else(|| panic!("{words} laid out"))
+                .clone()
+        };
+        let (button, first) = (run_of("Notes"), run_of("Quantize\u{2026}"));
+        assert!(
+            first.2 >= button.2 + button.3 && (first.1 - button.1).abs() <= 12.0,
+            "{button:?} {first:?}"
+        );
+        let mut scrolled = 0;
+        for row in NoteRow::ON_BUTTON {
+            let (_, _, y, height, scrolls) = runs
+                .iter()
+                .find(|run| run.0 == row.label())
+                .unwrap_or_else(|| panic!("{row:?} laid out: {runs:?}"));
+            let inside = *y >= 0.0 && y + height <= least.height;
+            assert!(inside || *scrolls, "{row:?} out of reach at y {y}");
+            scrolled += usize::from(*scrolls);
+        }
+        assert_eq!(
+            scrolled,
+            NoteRow::ON_BUTTON.len(),
+            "the rows scroll in a window this short"
+        );
+    }
+
+    // With nothing selected Chord and
+    // Arpeggiate act only on notes that start inside the pattern; a note kept past a shortened
+    // pattern's end stays exactly as it is and the pattern stays 1 bar (Chord's line counts 3
+    // chords, not 4). A selection is taken as given: Select all (Ctrl+A's) takes the note past
+    // the end too (the roll shows it, dimmed), which is then chorded where it is, still without
+    // growing the pattern.
+    #[test]
+    fn helpers_leave_notes_past_the_end_and_never_grow_the_pattern() {
+        use dawsome_engine::edit::Edit;
+        use dawsome_engine::project::Note;
+        let past = Note {
+            channel: ChannelId(1),
+            start: Ticks(400),
+            length: Ticks(10),
+            velocity: 0.75,
+            key: 62,
+        };
+        let shortened = |app: &mut App| {
+            let pattern = PatternId(1);
+            app.commit(Edit::SetPatternBars { pattern, bars: 2 });
+            app.commit(Edit::ReplaceNotes {
+                pattern,
+                remove: vec![],
+                add: vec![past.clone()],
+            });
+            app.commit(Edit::SetPatternBars { pattern, bars: 1 });
+        };
+        let bars = |app: &App| app.session.project().patterns[&PatternId(1)].length_bars;
+        let past_notes = |app: &App| -> Vec<(i64, i64, u8)> {
+            lead_of_shot(app)
+                .into_iter()
+                .filter(|n| n.0 >= 384)
+                .collect()
+        };
+        let (mut app, _player) = chord_shot();
+        shortened(&mut app);
+        let before = document(&app);
+        send_chord(&mut app, ChordMessage::Open);
+        assert_eq!(chord_words(&app).as_deref(), Some("3 chords."));
+        send_chord(&mut app, ChordMessage::Apply);
+        assert_eq!((bars(&app), past_notes(&app)), (1, vec![(400, 10, 62)]));
+        assert_eq!(app.session.history().undo_name(), Some("Chord"));
+        let after = document(&app);
+        let _ = app.update(Message::Undo);
+        assert_eq!(document(&app), before, "one undo");
+        let _ = app.update(Message::Redo);
+        assert_eq!(document(&app), after, "redone");
+        let _ = app.update(Message::Undo);
+        send_arpeggiate(&mut app, ArpMessage::Open);
+        send_arpeggiate(&mut app, ArpMessage::Apply);
+        assert_eq!((bars(&app), past_notes(&app)), (1, vec![(400, 10, 62)]));
+        let _ = app.update(Message::Undo);
+        assert_eq!(document(&app), before);
+        let project = app.session.project();
+        let target = Target::of(project, app.pattern, app.selected_channel).expect("target");
+        app.roll.select_all(&target);
+        assert!(app.roll.selection.contains(&(ChannelId(1), Ticks(400), 62)));
+        send_chord(&mut app, ChordMessage::Open);
+        send_chord(&mut app, ChordMessage::Apply);
+        assert_eq!(
+            (bars(&app), past_notes(&app)),
+            (1, vec![(400, 10, 62), (400, 10, 65), (400, 10, 69)])
+        );
+    }
+
+    // File → New puts an open Chord, Arpeggiate or Quantize
+    // window away unapplied, so none stays over the new document's roll.
+    #[test]
+    fn a_new_document_closes_the_helper_windows() {
+        use crate::app::files::FileMessage;
+        for open in [
+            Message::Chord(ChordMessage::Open),
+            Message::Arpeggiate(ArpMessage::Open),
+            Message::Strum(StrumMessage::Open),
+            Message::Quantize(QuantizeMessage::Open),
+        ] {
+            let (mut app, _player) = chord_shot();
+            let _ = app.update(open.clone());
+            assert!(
+                app.helper.is_some() || app.quantize_form.is_some(),
+                "{open:?}"
+            );
+            let _ = app.update(Message::File(FileMessage::New));
+            assert!(
+                app.helper.is_none() && app.quantize_form.is_none(),
+                "{open:?}"
+            );
+            assert_eq!(
+                app.piano_roll().drawn().1,
+                Vec::new(),
+                "nothing faint: {open:?}"
+            );
+        }
+        // The choices applied last are the session's: a new document keeps them.
+        use dawsome_engine::notes::ArpPattern;
+        let (mut app, _player) = chord_shot();
+        send_arpeggiate(&mut app, ArpMessage::Open);
+        send_arpeggiate(&mut app, ArpMessage::Pattern(ArpPattern::Down));
+        send_arpeggiate(&mut app, ArpMessage::Apply);
+        send_chord(&mut app, ChordMessage::Open);
+        send_chord(&mut app, ChordMessage::Voicing(true));
+        send_chord(&mut app, ChordMessage::Apply);
+        // Quantize's and Strum's too (0.1.9: Quantize's went back to its first choice).
+        send_quantize(&mut app, QuantizeMessage::Open);
+        send_quantize(&mut app, QuantizeMessage::Strength(40));
+        send_quantize(&mut app, QuantizeMessage::Apply);
+        send_strum(&mut app, StrumMessage::Open);
+        send_strum(&mut app, StrumMessage::Delay(9));
+        send_strum(&mut app, StrumMessage::Apply);
+        let (quantize, strum) = (app.roll.quantize, app.roll.strum);
+        assert_eq!((quantize.strength, strum.delay), (40, 9));
+        let _ = app.update(Message::File(FileMessage::New));
+        let answer = FileMessage::Unsaved(crate::app::files::Choice::DontSave);
+        let _ = app.update(Message::File(answer));
+        assert_eq!(app.session.history().undo_len(), 0, "a new document");
+        assert_eq!(app.roll.arpeggio.pattern, ArpPattern::Down);
+        assert!(app.roll.chord.open);
+        assert_eq!((app.roll.quantize, app.roll.strum), (quantize, strum));
+    }
+
+    // Where a helper window stands: centred, the Chord window covered the very notes it
+    // previews. Now it stands at the roll's right under its strip: at 1000 x 560 with the roll alone its title
+    // is right of the window's middle and under the strip, the notes at the pattern's start
+    // (x < 500) clear of it. In the roll's own window at its least (608 x 224) it does not fit
+    // there and is centred, as before; at 608 x 560 it stands under the strip again.
+    #[test]
+    fn the_helper_windows_stand_at_the_rolls_right_under_its_strip() {
+        use crate::ui::beside_roll::MARGIN;
+        use crate::ui::layout::TOOLBAR_HEIGHT;
+        use crate::ui::piano_layout::STRIP_HEIGHT;
+        let title = |dump: &serde_json::Value, words: &str| {
+            runs(dump)
+                .into_iter()
+                .find(|run| run.0 == words)
+                .map(|run| (run.1, run.2))
+                .unwrap_or_else(|| panic!("no {words}"))
+        };
+        for (open, words) in [
+            (Message::Chord(ChordMessage::Open), "Chord"),
+            (Message::Arpeggiate(ArpMessage::Open), "Arpeggiate"),
+            (Message::Strum(StrumMessage::Open), "Strum"),
+            (Message::Quantize(QuantizeMessage::Open), "Quantize"),
+        ] {
+            let (mut app, _player) = chord_shot();
+            app.window_size = Size::new(1000.0, 560.0);
+            let _ = app.update(open);
+            let main = super::super::layout_dump::dump(
+                app.view(),
+                app.window_size,
+                crate::zoom::Zoom::DEFAULT,
+                1.0,
+            );
+            let (x, y) = title(&main, words);
+            assert!(x > 500.0, "{words} at {x}");
+            assert!(
+                y >= TOOLBAR_HEIGHT + STRIP_HEIGHT + MARGIN,
+                "{words} at {y}"
+            );
+            let least = roll_window_dump(&app, Size::new(608.0, 224.0));
+            let (_, y_least) = title(&least, words);
+            assert!(
+                y_least < STRIP_HEIGHT + MARGIN,
+                "{words} centred at {y_least}"
+            );
+            // Its rows scroll there rather than being squeezed: its Apply is whole, in reach.
+            let apply = if words == "Quantize" {
+                "Quantize"
+            } else {
+                "Apply"
+            };
+            let (_, _, y, height, scrolled) = runs(&least)
+                .into_iter()
+                .rfind(|run| run.0 == apply)
+                .expect("an apply button");
+            assert!(height > 10.0, "{words}: {apply} squeezed to {height}");
+            assert!(
+                scrolled || y + height <= 224.0,
+                "{words}: {apply} out of reach"
+            );
+            let tall = roll_window_dump(&app, Size::new(608.0, 560.0));
+            let (_, y_tall) = title(&tall, words);
+            assert!(
+                (STRIP_HEIGHT + MARGIN..STRIP_HEIGHT + MARGIN + 30.0).contains(&y_tall),
+                "{words} under the strip at {y_tall}"
+            );
+        }
+    }
+
+    fn send_arpeggiate(app: &mut App, message: ArpMessage) {
+        let _ = app.update(Message::Arpeggiate(message));
+    }
+
+    fn arpeggio_form(app: &App) -> Option<dawsome_engine::notes::Arpeggio> {
+        match app.helper {
+            Some(HelperForm::Arpeggiate(form)) => Some(form),
+            _ => None,
+        }
+    }
+
+    fn arpeggio_words(app: &App) -> Option<String> {
+        app.arpeggio_line().map(|line| line.to_string())
+    }
+
+    /// The generator's Arpeggiate case `name`.
+    fn p46_arpeggio(name: &str) -> serde_json::Value {
+        let text = std::fs::read_to_string(Path::new(FIXTURES).join("p46_expected.json"))
+            .expect("p46_expected.json (run gen_p46_expected.py --write tests/fixtures)");
+        let expected: serde_json::Value = serde_json::from_str(&text).expect("parses");
+        expected["arpeggios"][name].clone()
+    }
+
+    // Opened from the notes menu's row on p46_arp_shot (a C major chord a bar long), the window
+    // previews Up in sixteenths at 50 % (the originals faint), writing nothing; Apply writes the
+    // generator's document (a1_up_16th) as one undo step named "Arpeggiate", which undoes to the
+    // bytes before and redoes. Down's preview is its case's; Random's Reroll draws seed 1, the
+    // preview following, and the choice (seed with it) is kept once applied.
+    #[test]
+    fn the_arpeggiate_window_previews_then_applies_the_generators_document_as_one_step() {
+        use crate::ui::hint::NoteRow;
+        use crate::ui::piano_roll::note_row_message;
+        use dawsome_engine::notes::{ArpPattern, Arpeggio};
+        let (mut app, _player) = app_on(&Path::new(FIXTURES).join("p46_arp_shot.json"));
+        let _ = app.update(Message::TogglePanel(Panel::PianoRoll));
+        let case = p46_arpeggio("a1_up_16th");
+        let before = document(&app);
+        assert_eq!(before, case["before"].as_str().expect("before"));
+        let steps = app.session.history().undo_len();
+        let open = note_row_message(NoteRow::Arpeggiate, false, false, true).expect("acts");
+        let _ = app.update(open);
+        assert_eq!(arpeggio_form(&app), Some(Arpeggio::default()));
+        assert_eq!(arpeggio_words(&app).as_deref(), Some("1 chord"));
+        let (shown, faint) = app.piano_roll().drawn();
+        assert_eq!(shown.len(), 16);
+        assert_eq!(faint, [(0, 384, 60), (0, 384, 64), (0, 384, 67)]);
+        assert_eq!(document(&app), before, "a preview writes nothing");
+        let keys_of_preview = |app: &App| -> Vec<u8> {
+            let mut shown = app.piano_roll().drawn().0;
+            shown.sort();
+            shown.into_iter().map(|(_, _, key)| key).collect()
+        };
+        let case_keys = |name: &str| -> Vec<u8> {
+            p46_arpeggio(name)["inverse"]["remove"]
+                .as_array()
+                .expect("notes")
+                .iter()
+                .map(|note| {
+                    note.get("key")
+                        .and_then(serde_json::Value::as_u64)
+                        .unwrap_or(60) as u8
+                })
+                .collect()
+        };
+        send_arpeggiate(&mut app, ArpMessage::Pattern(ArpPattern::Down));
+        assert_eq!(keys_of_preview(&app), case_keys("a2_down"));
+        send_arpeggiate(&mut app, ArpMessage::Pattern(ArpPattern::Random));
+        send_arpeggiate(&mut app, ArpMessage::Octaves(2));
+        assert_eq!(keys_of_preview(&app), case_keys("a8_random_seed_0"));
+        send_arpeggiate(&mut app, ArpMessage::Reroll);
+        assert_eq!(arpeggio_form(&app).map(|form| form.seed), Some(1));
+        assert_eq!(keys_of_preview(&app), case_keys("a8_random_seed_1"));
+        send_arpeggiate(&mut app, ArpMessage::Close);
+        assert_eq!(document(&app), before);
+        send_arpeggiate(&mut app, ArpMessage::Open);
+        assert_eq!(
+            arpeggio_form(&app),
+            Some(Arpeggio::default()),
+            "kept once applied only"
+        );
+        send_arpeggiate(&mut app, ArpMessage::Apply);
+        assert_eq!(app.helper, None);
+        assert_eq!(document(&app), case["after"].as_str().expect("after"));
+        assert_eq!(app.session.history().undo_len(), steps + 1);
+        assert_eq!(app.session.history().undo_name(), Some("Arpeggiate"));
+        undo_redo_round_trip(&mut app, &before);
+        let _ = app.update(Message::Undo);
+        send_arpeggiate(&mut app, ArpMessage::Open);
+        send_arpeggiate(&mut app, ArpMessage::Pattern(ArpPattern::Random));
+        send_arpeggiate(&mut app, ArpMessage::Reroll);
+        send_arpeggiate(&mut app, ArpMessage::Apply);
+        send_arpeggiate(&mut app, ArpMessage::Open);
+        let kept = arpeggio_form(&app).expect("open");
+        assert_eq!((kept.pattern, kept.seed), (ArpPattern::Random, 1));
+    }
+
+    // The cap through the app: 626 two-note chords a bar long at 1/32 would put in 20032 notes;
+    // the line says so and Apply does nothing, the window staying; at 1/16 (10016) it applies.
+    #[test]
+    fn the_arpeggiate_window_refuses_past_the_cap_with_a_line() {
+        use dawsome_engine::edit::Edit;
+        use dawsome_engine::notes::ArpRate;
+        use dawsome_engine::project::Note;
+        let (mut app, _player) = chord_shot();
+        let pattern = PatternId(1);
+        let old = app.session.project().patterns[&pattern].notes.clone();
+        let chords = (0..626)
+            .flat_map(|c| {
+                [60, 64].map(|key| Note {
+                    channel: ChannelId(1),
+                    start: Ticks(384 * c),
+                    length: Ticks(384),
+                    velocity: 0.75,
+                    key,
+                })
+            })
+            .collect();
+        app.commit(Edit::Transaction(vec![
+            Edit::ReplaceNotes {
+                pattern,
+                remove: old,
+                add: chords,
+            },
+            Edit::SetPatternBars { pattern, bars: 626 },
+        ]));
+        send_arpeggiate(&mut app, ArpMessage::Open);
+        send_arpeggiate(&mut app, ArpMessage::Rate(ArpRate::ThirtySecond));
+        assert_eq!(
+            arpeggio_words(&app).as_deref(),
+            Some("20032 notes would go in: one Apply puts in at most 20000.")
+        );
+        let steps = app.session.history().undo_len();
+        send_arpeggiate(&mut app, ArpMessage::Apply);
+        assert!(app.helper.is_some(), "the window stays");
+        assert_eq!(app.session.history().undo_len(), steps);
+        send_arpeggiate(&mut app, ArpMessage::Rate(ArpRate::Sixteenth));
+        assert_eq!(arpeggio_words(&app).as_deref(), Some("626 chords"));
+        send_arpeggiate(&mut app, ArpMessage::Apply);
+        assert_eq!(lead_of_shot(&app).len(), 626 * 16);
+        assert_eq!(app.session.history().undo_name(), Some("Arpeggiate"));
+    }
+
+    fn arpeggio_short_words(app: &App) -> Option<String> {
+        app.arpeggio_line().and_then(|line| line.short_words())
+    }
+
+    // The generator's short cases through the app: a triad a 16th long (short_triad_one_step,
+    // short 1) and one three 16ths long (triad_three_steps_not_short, 0). Together, nothing
+    // selected, the window says "1 chord too short for this rate" under "2 chords" and follows
+    // its controls live: at 1/32 the long triad has 6 steps and the short one 2, still short;
+    // at 1/8 both are ("2 chords …"); the Chord pattern never is; at 1/16 again, back to one.
+    // Applied, the notes are the generator's for the short triad: the line changes no note.
+    #[test]
+    fn the_arpeggiate_window_says_how_many_chords_are_too_short_for_the_rate() {
+        use dawsome_engine::notes::{ArpPattern, ArpRate};
+        let case = p46_arpeggio("short_triad_one_step");
+        assert_eq!(case["short"].as_u64(), Some(1));
+        assert_eq!(
+            p46_arpeggio("triad_three_steps_not_short")["short"].as_u64(),
+            Some(0)
+        );
+        let triad = |start: i64, length: i64| [60, 64, 67].map(|key| cn(start, length, key, 0.75));
+        let (mut app, _player) = shot_with([triad(0, 24), triad(96, 72)].concat(), 1);
+        send_arpeggiate(&mut app, ArpMessage::Open);
+        assert_eq!(arpeggio_words(&app).as_deref(), Some("2 chords"));
+        assert_eq!(
+            arpeggio_short_words(&app).as_deref(),
+            Some("1 chord too short for this rate")
+        );
+        send_arpeggiate(&mut app, ArpMessage::Rate(ArpRate::ThirtySecond));
+        assert_eq!(
+            arpeggio_short_words(&app).as_deref(),
+            Some("1 chord too short for this rate")
+        );
+        send_arpeggiate(&mut app, ArpMessage::Rate(ArpRate::Eighth));
+        assert_eq!(
+            arpeggio_short_words(&app).as_deref(),
+            Some("2 chords too short for this rate")
+        );
+        send_arpeggiate(&mut app, ArpMessage::Pattern(ArpPattern::Chord));
+        assert_eq!(arpeggio_short_words(&app), None);
+        send_arpeggiate(&mut app, ArpMessage::Pattern(ArpPattern::Up));
+        send_arpeggiate(&mut app, ArpMessage::Rate(ArpRate::Sixteenth));
+        assert_eq!(
+            arpeggio_short_words(&app).as_deref(),
+            Some("1 chord too short for this rate")
+        );
+        let (mut app, _player) = shot_with(triad(0, 24).to_vec(), 1);
+        send_arpeggiate(&mut app, ArpMessage::Open);
+        send_arpeggiate(&mut app, ArpMessage::Apply);
+        let stated: Vec<(i64, u8, i64)> = case["inverse"]["remove"]
+            .as_array()
+            .expect("notes")
+            .iter()
+            .map(|note| {
+                (
+                    note["tick"].as_i64().expect("tick"),
+                    note.get("key")
+                        .and_then(serde_json::Value::as_u64)
+                        .unwrap_or(60) as u8,
+                    note["length"].as_i64().expect("length"),
+                )
+            })
+            .collect();
+        let pattern = &app.session.project().patterns[&PatternId(1)];
+        let applied: Vec<(i64, u8, i64)> = pattern
+            .notes
+            .iter()
+            .filter(|note| note.channel == ChannelId(1))
+            .map(|note| (note.start.0, note.key, note.length.0))
+            .collect();
+        assert_eq!(applied, stated);
+    }
+
+    fn send_strum(app: &mut App, message: StrumMessage) {
+        let _ = app.update(Message::Strum(message));
+    }
+
+    fn strum_words(app: &App) -> Option<String> {
+        app.strum_line().map(|line| line.to_string())
+    }
+
+    /// The generator's case `name` of the list `list`.
+    fn p46_of(list: &str, name: &str) -> serde_json::Value {
+        let text = std::fs::read_to_string(Path::new(FIXTURES).join("p46_expected.json"))
+            .expect("p46_expected.json (run gen_p46_expected.py --write tests/fixtures)");
+        let expected: serde_json::Value = serde_json::from_str(&text).expect("parses");
+        expected[list][name].clone()
+    }
+
+    fn short(app: &App) -> Vec<(i64, i64, u8)> {
+        lead_of_shot(app)
+    }
+
+    /// chord_shot with its notes replaced by `add` while 2 bars long, then `bars` long.
+    fn shot_with(add: Vec<dawsome_engine::project::Note>, bars: u32) -> (App, Player) {
+        use dawsome_engine::edit::Edit;
+        let (mut app, player) = chord_shot();
+        let pattern = PatternId(1);
+        let old = app.session.project().patterns[&pattern].notes.clone();
+        app.commit(Edit::SetPatternBars { pattern, bars: 2 });
+        app.commit(Edit::ReplaceNotes {
+            pattern,
+            remove: old,
+            add,
+        });
+        app.commit(Edit::SetPatternBars { pattern, bars });
+        (app, player)
+    }
+
+    fn cn(start: i64, length: i64, key: u8, velocity: f32) -> dawsome_engine::project::Note {
+        dawsome_engine::project::Note {
+            channel: ChannelId(1),
+            start: Ticks(start),
+            length: Ticks(length),
+            velocity,
+            key,
+        }
+    }
+
+    // Opened from the notes menu's row on p46_strum_shot (C major and F major chords, nothing
+    // selected), the window previews Low to high at 4 ticks with ends kept (the originals
+    // faint), writing nothing; its delay reads "4 ticks · 21 ms" at 120 BPM; Apply writes the
+    // generator's document (shot_low_to_high) as one undo step named "Strum", which undoes to
+    // the bytes before and redoes. Strummed, the notes no longer share a start: Strum again
+    // finds no chord, counts every note left, and Apply makes no undo step.
+    #[test]
+    fn the_strum_window_previews_then_applies_the_generators_document_as_one_step() {
+        use crate::ui::hint::NoteRow;
+        use crate::ui::piano_roll::note_row_message;
+        use dawsome_engine::notes::Strum;
+        let (mut app, _player) = app_on(&Path::new(FIXTURES).join("p46_strum_shot.json"));
+        let _ = app.update(Message::TogglePanel(Panel::PianoRoll));
+        let case = p46_of("strums", "shot_low_to_high");
+        let before = document(&app);
+        assert_eq!(before, case["before"].as_str().expect("before"));
+        let steps = app.session.history().undo_len();
+        let _ = app.update(note_row_message(NoteRow::Strum, false, false, true).expect("acts"));
+        assert_eq!(app.helper, Some(HelperForm::Strum(Strum::default())));
+        assert_eq!(strum_words(&app).as_deref(), Some("2 chords"));
+        let (shown, faint) = app.piano_roll().drawn();
+        assert_eq!(faint.len(), 7, "every chord note faint where it is");
+        let after: serde_json::Value =
+            serde_json::from_str(case["after"].as_str().expect("after")).expect("parses");
+        let mut placed: Vec<(i64, i64, u8)> = after["patterns"][0]["notes"]
+            .as_array()
+            .expect("notes")
+            .iter()
+            .map(|note| {
+                let key = note
+                    .get("key")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(60);
+                (
+                    note["tick"].as_i64().expect("tick"),
+                    note["length"].as_i64().expect("length"),
+                    u8::try_from(key).expect("a key"),
+                )
+            })
+            .collect();
+        placed.sort_by_key(|&(start, _, key)| (start, key));
+        assert_eq!(shown, placed);
+        assert_eq!(document(&app), before, "a preview writes nothing");
+        let project = app.session.project();
+        let ms = crate::ui::roll::delay_ms(4, project.tempo, project.ppq);
+        assert_eq!(
+            crate::ui::dialog::delay_words(4, ms),
+            "4 ticks \u{b7} 21 ms"
+        );
+        send_strum(&mut app, StrumMessage::Apply);
+        assert_eq!(app.helper, None);
+        assert_eq!(document(&app), case["after"].as_str().expect("after"));
+        assert_eq!(app.session.history().undo_len(), steps + 1);
+        assert_eq!(app.session.history().undo_name(), Some("Strum"));
+        let after = document(&app);
+        undo_redo_round_trip(&mut app, &before);
+        assert_eq!(document(&app), after);
+        send_strum(&mut app, StrumMessage::Open);
+        assert_eq!(
+            strum_words(&app).as_deref(),
+            Some("No chords: 2 or more notes starting together make one \u{b7} 7 notes left where they were")
+        );
+        send_strum(&mut app, StrumMessage::Apply);
+        assert_eq!(
+            app.session.history().undo_len(),
+            steps + 1,
+            "no step: nothing moved"
+        );
+        assert_eq!(document(&app), after);
+    }
+
+    // The window's controls: each direction, the delay and the curve held to their ranges,
+    // Reset (the curve to 0), Keep ends; Close leaves the document; the choice is kept for the
+    // next opening once applied.
+    #[test]
+    fn the_strum_windows_controls_hold_their_ranges_and_the_choice_is_kept() {
+        use dawsome_engine::notes::StrumDirection;
+        let (mut app, _player) = app_on(&Path::new(FIXTURES).join("p46_strum_shot.json"));
+        let _ = app.update(Message::TogglePanel(Panel::PianoRoll));
+        let before = document(&app);
+        send_strum(&mut app, StrumMessage::Open);
+        send_strum(&mut app, StrumMessage::Direction(StrumDirection::Alternate));
+        send_strum(&mut app, StrumMessage::Delay(0));
+        send_strum(&mut app, StrumMessage::Curve(-128));
+        send_strum(&mut app, StrumMessage::KeepEnds(false));
+        let Some(HelperForm::Strum(form)) = app.helper else {
+            panic!("open");
+        };
+        assert_eq!(
+            (form.direction, form.delay, form.curve, form.keep_ends),
+            (StrumDirection::Alternate, 1, -100, false)
+        );
+        send_strum(&mut app, StrumMessage::Delay(200));
+        send_strum(&mut app, StrumMessage::Curve(0));
+        let Some(HelperForm::Strum(form)) = app.helper else {
+            panic!("open");
+        };
+        assert_eq!((form.delay, form.curve), (48, 0));
+        send_strum(&mut app, StrumMessage::Close);
+        assert_eq!((app.helper, document(&app)), (None, before.clone()));
+        send_strum(&mut app, StrumMessage::Open);
+        assert_eq!(
+            app.helper,
+            Some(HelperForm::Strum(Default::default())),
+            "kept once applied only"
+        );
+        send_strum(&mut app, StrumMessage::Direction(StrumDirection::HighToLow));
+        send_strum(&mut app, StrumMessage::Apply);
+        assert_ne!(document(&app), before);
+        send_strum(&mut app, StrumMessage::Open);
+        let Some(HelperForm::Strum(form)) = app.helper else {
+            panic!("open");
+        };
+        assert_eq!(form.direction, StrumDirection::HighToLow);
+    }
+
+    // The scale step rows on p46_chord_shot (C major, nothing selected): Up writes the
+    // generator's shot_up document as one undo step named "Scale step up", Down's shot_down as
+    // "Scale step down", each undone to the bytes before. A note at 127 refuses Up: nothing
+    // moves, no undo step, the notice says why. With no Scale on the roll and no key the rows do
+    // nothing (they are dim in the menu).
+    #[test]
+    fn the_scale_step_rows_move_the_notes_one_step_of_the_key() {
+        use dawsome_engine::edit::Edit;
+        let (mut app, _player) = chord_shot();
+        let before = document(&app);
+        let steps = app.session.history().undo_len();
+        for (up, name, undo) in [
+            (true, "shot_up", "Scale step up"),
+            (false, "shot_down", "Scale step down"),
+        ] {
+            let case = p46_of("scale_steps", name);
+            assert_eq!(before, case["before"].as_str().expect("before"));
+            let _ = app.update(Message::NoteEdit(NoteEdit::ScaleStep(up)));
+            assert_eq!(
+                document(&app),
+                case["after"].as_str().expect("after"),
+                "{name}"
+            );
+            assert_eq!(app.session.history().undo_len(), steps + 1);
+            assert_eq!(app.session.history().undo_name(), Some(undo));
+            let _ = app.update(Message::Undo);
+            assert_eq!(document(&app), before, "{name} undone");
+        }
+        app.commit(Edit::ReplaceNotes {
+            pattern: PatternId(1),
+            remove: vec![],
+            add: vec![cn(96, 24, 127, 0.75)],
+        });
+        let top = document(&app);
+        let steps = app.session.history().undo_len();
+        let _ = app.update(Message::NoteEdit(NoteEdit::ScaleStep(true)));
+        assert_eq!(document(&app), top, "nothing moves");
+        assert_eq!(app.session.history().undo_len(), steps);
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("No note moved: one would go above key 127.")
+        );
+        let _ = app.update(Message::Undo);
+        app.commit(Edit::SetKey { key: None });
+        assert!(app.roll.chord_scale(None).is_none());
+        let keyless = document(&app);
+        let _ = app.update(Message::NoteEdit(NoteEdit::ScaleStep(true)));
+        assert_eq!(document(&app), keyless);
+    }
+
+    // The swing changed under the open Strum window (an Undo) is the swing Apply strums at, not
+    // the one its preview was worked out at (0.1.9: the preview's key lacked the swing).
+    #[test]
+    fn strum_applies_at_the_swing_now_after_a_change_under_the_window() {
+        use dawsome_engine::edit::Edit;
+        use dawsome_engine::notes::{self, Strum};
+        let chord = vec![
+            cn(24, 96, 60, 0.75),
+            cn(24, 96, 64, 0.75),
+            cn(24, 96, 67, 0.75),
+        ];
+        let (mut app, mut player) = shot_with(chord.clone(), 1);
+        app.commit(Edit::SetPatternSwing {
+            pattern: PatternId(1),
+            swing_tenths: 750,
+        });
+        send_strum(&mut app, StrumMessage::Open);
+        let _ = strum_words(&app);
+        run(&mut app, &mut player, 2);
+        let _ = app.update(Message::Undo);
+        run(&mut app, &mut player, 2);
+        let swing = app.session.project().patterns[&PatternId(1)].swing_tenths;
+        assert_eq!(swing, 500, "the swing undone under the window");
+        let fresh = notes::strum(
+            &chord,
+            &chord,
+            ChannelId(1),
+            Strum::default(),
+            96,
+            swing,
+            Ticks(384),
+        )
+        .expect("ok");
+        let mut want: Vec<(i64, i64, u8)> = chord
+            .iter()
+            .filter(|n| !fresh.remove.contains(n))
+            .chain(&fresh.add)
+            .map(|n| (n.start.0, n.length.0, n.key))
+            .collect();
+        want.sort_unstable();
+        send_strum(&mut app, StrumMessage::Apply);
+        assert_eq!(short(&app), want, "Strum applied at a stale swing");
+        assert_eq!(want, [(24, 96, 60), (28, 92, 64), (32, 88, 67)]);
+    }
+
+    // The preview's key holds the PPQ too, which makes the pattern's end and Arpeggiate's steps:
+    // no edit changes it under an open window (only File > New or Open, which close it), so the
+    // roll is asked directly with the same notes at 96 and then 192 PPQ. The second preview and
+    // its Apply are worked out at 192, not kept from 96.
+    #[test]
+    fn a_helper_preview_follows_the_ppq() {
+        use dawsome_engine::notes::{self, Arpeggio};
+        let (mut app, _player) = shot_with(vec![cn(0, 96, 60, 0.75), cn(0, 96, 64, 0.75)], 1);
+        send_arpeggiate(&mut app, ArpMessage::Open);
+        let arp = Arpeggio::default();
+        let mut project = app.session.project().clone();
+        let at_96 = Target::of(&project, app.pattern, app.selected_channel).expect("target");
+        let first = app.roll.arpeggio_preview(&at_96, arp).expect("previews");
+        assert_eq!(first.change.add.len(), 4, "1/16 steps of 24 over 96 ticks");
+        project.ppq = 192;
+        let at_192 = Target::of(&project, app.pattern, app.selected_channel).expect("target");
+        let second = app.roll.arpeggio_preview(&at_192, arp).expect("previews");
+        let chord = [cn(0, 96, 60, 0.75), cn(0, 96, 64, 0.75)];
+        let fresh =
+            notes::arpeggiate(&chord, &chord, ChannelId(1), arp, 192, at_192.end()).expect("ok");
+        assert_eq!(second.change.add, fresh.add);
+        assert_eq!(second.change.add.len(), 2, "1/16 steps of 48 over 96 ticks");
+        let commit = app.roll.arpeggio_commit(&at_192, arp).expect("applies");
+        let dawsome_engine::edit::Edit::ReplaceNotes { add, .. } = commit.edit else {
+            panic!("one ReplaceNotes");
+        };
+        assert_eq!(add, fresh.add);
+    }
+
+    // 0.1.9's ruling for Chord: a selected root past the end whose
+    // chord notes would land on hidden notes not selected is left as it is, the line saying why,
+    // and Apply makes no change. Before, the chord notes were dropped and the root taken out.
+    #[test]
+    fn a_chord_that_would_land_on_a_hidden_note_leaves_its_root() {
+        let notes = vec![
+            cn(384, 48, 60, 0.9),
+            cn(384, 24, 64, 0.3),
+            cn(384, 24, 67, 0.3),
+            cn(384, 24, 72, 0.3),
+        ];
+        let (mut app, _player) = shot_with(notes, 1);
+        app.roll.selection = [(ChannelId(1), Ticks(384), 60u8)].into_iter().collect();
+        let before = document(&app);
+        let steps = app.session.history().undo_len();
+        send_chord(&mut app, ChordMessage::Open);
+        send_chord(&mut app, ChordMessage::InKey(false));
+        send_chord(
+            &mut app,
+            ChordMessage::Shape(dawsome_engine::notes::Shape::Major),
+        );
+        send_chord(&mut app, ChordMessage::Inversion(1));
+        assert_eq!(
+            chord_words(&app).as_deref(),
+            Some("1 chord left as it is: it would land on a note past the pattern's end.")
+        );
+        send_chord(&mut app, ChordMessage::Apply);
+        assert_eq!(document(&app), before, "the root is kept");
+        assert_eq!(app.session.history().undo_len(), steps);
+        let line = crate::ui::roll::ChordLine {
+            chords: 2,
+            left: 1,
+            blocked: 2,
+            refused: None,
+        };
+        assert!(line.warns());
+        assert_eq!(
+            line.to_string(),
+            "2 chords. 1 note outside the key left as it is. 2 chords left as they are: each \
+             would land on a note past the pattern's end."
+        );
+    }
+
+    // What Strum's line and the scale step's notice say of the notes not moved, from the
+    // generator's cases: two chords' 64s merged at the end's last tick (merged 1); a move onto
+    // a hidden note kept where it was (left 1); the scale step's A♯ and B meeting on C (merged
+    // 1) and its note past the end meeting a hidden one (left 1, nothing moved). Each part only
+    // when not 0; the line cut with an ellipsis to the delay's row when long.
+    #[test]
+    fn strum_and_the_scale_step_say_the_notes_left_and_merged() {
+        use crate::ui::roll::{left_and_merged, StrumLine};
+        let merge = p46_of("strums", "two_chords_merge_at_the_end");
+        assert_eq!(
+            (merge["merged"].as_u64(), merge["left"].as_u64()),
+            (Some(1), Some(0))
+        );
+        let (mut app, _player) = shot_with(
+            vec![
+                cn(360, 24, 60, 0.75),
+                cn(360, 24, 64, 0.75),
+                cn(370, 14, 62, 0.75),
+                cn(370, 14, 64, 0.75),
+            ],
+            1,
+        );
+        send_strum(&mut app, StrumMessage::Open);
+        send_strum(&mut app, StrumMessage::Delay(48));
+        send_strum(&mut app, StrumMessage::KeepEnds(false));
+        assert_eq!(
+            strum_words(&app).as_deref(),
+            Some("2 chords \u{b7} 1 merged onto another")
+        );
+        let onto = p46_of("strums", "moved_onto_hidden_stays");
+        assert_eq!(
+            (onto["merged"].as_u64(), onto["left"].as_u64()),
+            (Some(0), Some(1))
+        );
+        let chord = [
+            cn(400, 96, 62, 0.75),
+            cn(400, 96, 65, 0.75),
+            cn(400, 96, 69, 0.75),
+        ];
+        let mut notes = chord.to_vec();
+        notes.push(cn(410, 10, 65, 1.0));
+        let (mut app, _player) = shot_with(notes, 1);
+        app.roll.selection = chord.iter().map(|n| (n.channel, n.start, n.key)).collect();
+        send_strum(&mut app, StrumMessage::Open);
+        send_strum(&mut app, StrumMessage::Delay(10));
+        send_strum(&mut app, StrumMessage::KeepEnds(false));
+        assert_eq!(
+            strum_words(&app).as_deref(),
+            Some("1 chord \u{b7} 1 note left where it was")
+        );
+        // The scale step: A♯ and B up to C in C major, one stays, the notice says so.
+        let meet = p46_of("scale_steps", "a_sharp_up_meets_b");
+        assert_eq!(meet["merged"].as_u64(), Some(1));
+        let (mut app, _player) = shot_with(vec![cn(0, 96, 70, 0.75), cn(0, 96, 71, 0.75)], 1);
+        let _ = app.update(Message::NoteEdit(NoteEdit::ScaleStep(true)));
+        assert_eq!(app.session.history().undo_name(), Some("Scale step up"));
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("Scale step up: 1 merged onto another")
+        );
+        let hidden = p46_of("scale_steps", "selected_past_the_end_meets_a_hidden_note");
+        assert_eq!(
+            (hidden["left"].as_u64(), hidden["after"].is_null()),
+            (Some(1), true)
+        );
+        let (mut app, _player) = shot_with(vec![cn(400, 96, 60, 0.75), cn(400, 10, 62, 1.0)], 1);
+        app.roll.selection = [(ChannelId(1), Ticks(400), 60u8)].into_iter().collect();
+        let steps = app.session.history().undo_len();
+        let _ = app.update(Message::NoteEdit(NoteEdit::ScaleStep(true)));
+        assert_eq!(app.session.history().undo_len(), steps, "nothing moved");
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("Scale step up: 1 note left where it was")
+        );
+        assert_eq!(left_and_merged(0, 0), None);
+        assert_eq!(
+            left_and_merged(2, 3).as_deref(),
+            Some("2 notes left where they were \u{b7} 3 merged onto others")
+        );
+        let long = StrumLine {
+            chords: 20_000,
+            left: 19_999,
+            merged: 19_999,
+            refused: None,
+        };
+        let cut = crate::ui::dialog::strum_line_words(long);
+        assert!(
+            cut.ends_with('\u{2026}') && cut.starts_with("20000 chords"),
+            "{cut}"
+        );
+        let short_line = StrumLine {
+            chords: 2,
+            left: 0,
+            merged: 1,
+            refused: None,
+        };
+        assert_eq!(
+            crate::ui::dialog::strum_line_words(short_line),
+            "2 chords \u{b7} 1 merged onto another"
+        );
+    }
+
+    // Through the app: a 1-bar pattern, a chord at 288 held to 480 and
+    // a hidden note at 384 on a step's tick and key; nothing selected; Arpeggiate at its
+    // defaults: the run stops at the end and the hidden note stays (it was replaced).
+    #[test]
+    fn arpeggiate_leaves_a_hidden_note_on_a_steps_tick_and_key() {
+        let hidden = cn(384, 24, 60, 0.3);
+        let (mut app, _player) = shot_with(
+            vec![
+                cn(288, 192, 60, 0.75),
+                cn(288, 192, 64, 0.75),
+                hidden.clone(),
+            ],
+            1,
+        );
+        send_arpeggiate(&mut app, ArpMessage::Open);
+        assert_eq!(arpeggio_words(&app).as_deref(), Some("1 chord"));
+        send_arpeggiate(&mut app, ArpMessage::Apply);
+        assert_eq!(
+            short(&app),
+            [
+                (288, 12, 60),
+                (312, 12, 64),
+                (336, 12, 60),
+                (360, 12, 64),
+                (384, 24, 60)
+            ]
+        );
+        assert!(app.session.project().patterns[&PatternId(1)]
+            .notes
+            .contains(&hidden));
+    }
+
+    // A helper opened on a 2-bar pattern (nothing selected: both
+    // chords inside), then the pattern shortened under it (Undo): the chord now past the end is
+    // left out of the preview and the line, and Apply leaves it; for Arpeggiate, Chord and Strum.
+    #[test]
+    fn helpers_recheck_the_end_when_the_pattern_shortens_under_them() {
+        use dawsome_engine::edit::Edit;
+        let past = |app: &App| -> Vec<(i64, i64, u8)> {
+            short(app).into_iter().filter(|n| n.0 >= 384).collect()
+        };
+        let notes = vec![
+            cn(0, 96, 60, 0.75),
+            cn(0, 96, 64, 0.75),
+            cn(400, 96, 62, 0.75),
+            cn(400, 96, 65, 0.75),
+        ];
+        for open in [
+            Message::Arpeggiate(ArpMessage::Open),
+            Message::Chord(ChordMessage::Open),
+            Message::Strum(StrumMessage::Open),
+        ] {
+            let (mut app, _player) = shot_with(notes.clone(), 1);
+            app.commit(Edit::SetPatternBars {
+                pattern: PatternId(1),
+                bars: 2,
+            });
+            let _ = app.update(open.clone());
+            let _ = app.update(Message::Undo);
+            assert_eq!(app.session.project().patterns[&PatternId(1)].length_bars, 1);
+            let hidden = past(&app);
+            let (line, apply) = match open {
+                Message::Arpeggiate(_) => {
+                    (arpeggio_words(&app), Message::Arpeggiate(ArpMessage::Apply))
+                }
+                Message::Chord(_) => (chord_words(&app), Message::Chord(ChordMessage::Apply)),
+                _ => (strum_words(&app), Message::Strum(StrumMessage::Apply)),
+            };
+            assert!(
+                line.as_deref()
+                    .is_some_and(|line| line.starts_with("1 chord")),
+                "{open:?}: {line:?}"
+            );
+            let unapplied = document(&app);
+            let _ = app.update(apply);
+            assert_eq!(past(&app), hidden, "{open:?}");
+            assert_ne!(
+                document(&app),
+                unapplied,
+                "{open:?} acted on the chord inside"
+            );
+        }
+    }
+
+    // The roll closed (F7's message, or the make-room rule) under an
+    // open helper window puts it away unapplied, with what it held: no window is left whose
+    // Apply would do nothing; nothing is written.
+    #[test]
+    fn closing_the_roll_puts_the_helper_windows_away() {
+        for open in [
+            Message::Chord(ChordMessage::Open),
+            Message::Arpeggiate(ArpMessage::Open),
+            Message::Strum(StrumMessage::Open),
+            Message::Quantize(QuantizeMessage::Open),
+        ] {
+            let (mut app, _player) = chord_shot();
+            let before = document(&app);
+            let _ = app.update(open.clone());
+            assert!(
+                app.helper.is_some() || app.quantize_form.is_some(),
+                "{open:?}"
+            );
+            let _ = app.update(Message::TogglePanel(Panel::PianoRoll));
+            assert!(!app.panels.piano_roll);
+            assert!(
+                app.helper.is_none() && app.quantize_form.is_none(),
+                "{open:?} left open"
+            );
+            assert_eq!(document(&app), before, "{open:?}");
+            let _ = app.update(Message::TogglePanel(Panel::PianoRoll));
+            assert_eq!(
+                app.piano_roll().drawn().1,
+                Vec::new(),
+                "nothing faint: {open:?}"
+            );
+        }
+    }
+
+    // The delay's milliseconds, by hand: 60,000 ms a minute over (BPM · PPQ) ticks, rounded
+    // half up. 120 BPM: a tick 5.21 ms, 4 ticks 20.83 (21), 48 ticks 250; 174.5 BPM: 4 ticks
+    // 14.33 (14); 60 BPM: 1 tick 10.42 (10).
+    #[test]
+    fn the_strum_delay_reads_in_milliseconds_at_the_tempo() {
+        use crate::ui::roll::delay_ms;
+        use dawsome_engine::time::MilliBpm;
+        assert_eq!(delay_ms(1, MilliBpm(120_000), 96), 5);
+        assert_eq!(delay_ms(4, MilliBpm(120_000), 96), 21);
+        assert_eq!(delay_ms(48, MilliBpm(120_000), 96), 250);
+        assert_eq!(delay_ms(4, MilliBpm(174_500), 96), 14);
+        assert_eq!(delay_ms(1, MilliBpm(60_000), 96), 10);
+        assert_eq!(crate::ui::dialog::delay_words(1, 5), "1 tick \u{b7} 5 ms");
     }
 }

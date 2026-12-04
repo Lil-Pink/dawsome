@@ -24,6 +24,8 @@ use clack_extensions::note_ports::{
 use clack_extensions::params::{
     HostParams, HostParamsImplMainThread, HostParamsImplShared, ParamClearFlags, ParamRescanFlags,
 };
+use clack_extensions::preset_discovery::prelude::Location;
+use clack_extensions::preset_discovery::{HostPresetLoad, HostPresetLoadImpl};
 // File descriptors are a POSIX extension of CLAP, which plugins use on Linux only.
 #[cfg(unix)]
 use clack_extensions::posix_fd::{FdFlags, HostPosixFd, HostPosixFdImpl};
@@ -33,6 +35,7 @@ use clack_extensions::timer::{HostTimer, HostTimerImpl, TimerId};
 use clack_host::prelude::{
     HostError, HostExtensions, HostHandlers, MainThreadHandler, SharedHandler,
 };
+use dawsome_engine::processor::PresetAt;
 
 thread_local! {
     /// Set on the thread that made the host: the plugins' main thread.
@@ -65,6 +68,8 @@ pub(crate) struct Signals {
     pub(crate) resize: AtomicU64,
     /// Its `process` failed.
     pub(crate) failed: AtomicBool,
+    /// It said it loaded a preset, or that one failed ([`MainState::take_preset_news`]).
+    pub(crate) preset_news: AtomicBool,
     /// Notes it was not sent because its table of sounding notes was full.
     pub(crate) dropped_notes: AtomicU64,
     /// Rung with every request the main thread acts on; one bell for all of a host's
@@ -110,6 +115,7 @@ impl Signals {
             &self.restart,
             &self.failed,
             &self.closed,
+            &self.preset_news,
         ]
         .into_iter()
         .any(|flag| flag.load(Ordering::Acquire))
@@ -134,7 +140,8 @@ impl HostHandlers for DawsomeHost {
             .register::<HostThreadCheck>()
             .register::<HostLatency>()
             .register::<HostAudioPorts>()
-            .register::<HostNotePorts>();
+            .register::<HostNotePorts>()
+            .register::<HostPresetLoad>();
         #[cfg(unix)]
         builder.register::<HostPosixFd>();
     }
@@ -226,6 +233,10 @@ pub(crate) struct MainState<'a> {
     next_timer: Cell<u32>,
     #[cfg(unix)]
     fds: RefCell<Vec<(RawFd, FdFlags)>>,
+    /// The presets it said it loaded, in order, until the pump takes them.
+    preset_loads: RefCell<Vec<PresetAt>>,
+    /// The first preset error it reported since the host last took one.
+    preset_error: RefCell<Option<String>>,
 }
 
 impl<'a> MainState<'a> {
@@ -236,7 +247,22 @@ impl<'a> MainState<'a> {
             next_timer: Cell::new(0),
             #[cfg(unix)]
             fds: RefCell::new(Vec::new()),
+            preset_loads: RefCell::new(Vec::new()),
+            preset_error: RefCell::new(None),
         }
+    }
+
+    /// The preset error reported since the last take, if any.
+    pub(crate) fn take_preset_error(&self) -> Option<String> {
+        self.preset_error.borrow_mut().take()
+    }
+
+    /// The presets it said it loaded since the last take, and the error reported since.
+    pub(crate) fn take_preset_news(&self) -> (Vec<PresetAt>, Option<String>) {
+        (
+            std::mem::take(&mut *self.preset_loads.borrow_mut()),
+            self.take_preset_error(),
+        )
     }
 
     /// The timers due at `now`, each moved on to its next time.
@@ -336,6 +362,43 @@ impl HostParamsImplMainThread for MainState<'_> {
 
     // Dawsome keeps no automation or modulation of plugin parameters yet.
     fn clear(&self, _param_id: clack_host::utils::ClapId, _flags: ParamClearFlags) {}
+}
+
+/// A preset location and key as the host keeps them: text, a key of `""` kept as one.
+fn preset_at(location: Location, load_key: Option<&std::ffi::CStr>) -> PresetAt {
+    let text = |value: &std::ffi::CStr| value.to_string_lossy().into_owned();
+    PresetAt {
+        path: match location {
+            Location::File { path } => Some(text(path)),
+            Location::Plugin => None,
+        },
+        key: load_key.map(text),
+    }
+}
+
+impl HostPresetLoadImpl for MainState<'_> {
+    fn on_error(
+        &self,
+        _location: Location,
+        _load_key: Option<&std::ffi::CStr>,
+        os_error: i32,
+        message: Option<&std::ffi::CStr>,
+    ) {
+        self.preset_error.borrow_mut().get_or_insert_with(|| {
+            message.map_or_else(
+                || format!("error {os_error}"),
+                |message| message.to_string_lossy().into_owned(),
+            )
+        });
+        self.shared.signals.raise(&self.shared.signals.preset_news);
+    }
+
+    fn loaded(&self, location: Location, load_key: Option<&std::ffi::CStr>) {
+        self.preset_loads
+            .borrow_mut()
+            .push(preset_at(location, load_key));
+        self.shared.signals.raise(&self.shared.signals.preset_news);
+    }
 }
 
 impl HostStateImpl for MainState<'_> {

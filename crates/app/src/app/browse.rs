@@ -95,8 +95,8 @@ pub enum MediaMessage {
         dir: PathBuf,
         entries: Result<Vec<Entry>, String>,
     },
-    /// The search index, and whether its limit cut it short.
-    Indexed(Arc<(Vec<Entry>, bool)>),
+    /// The search index, and whether its limit cut it short, or why it was not built.
+    Indexed(Result<Arc<(Vec<Entry>, bool)>, String>),
     /// Time to look at the preview's end and the files loading.
     Tick,
 }
@@ -529,6 +529,9 @@ impl App {
                 self.browse.cache.clear();
                 self.scroll_library(0);
                 self.sets_found = true;
+                if let Some(window) = self.jam.show_waiting.take() {
+                    self.show_jam_at_start(window);
+                }
                 return self.dump_adder();
             }
             MediaMessage::FolderPicked(None) => {}
@@ -542,7 +545,13 @@ impl App {
             }
             MediaMessage::Indexed(index) => {
                 self.browse.indexing = false;
-                let (entries, cut) = Arc::unwrap_or_clone(index);
+                let (entries, cut) = index.map_or_else(
+                    |reason| {
+                        self.notice = Some(format!("Cannot search the Library: {reason}"));
+                        (Vec::new(), false)
+                    },
+                    Arc::unwrap_or_clone,
+                );
                 if cut {
                     self.notice = Some(format!(
                         "The search covers the first {} files",
@@ -670,13 +679,9 @@ impl App {
             .collect();
         let work = move || Arc::new(browser_model::search_index(&roots));
         if !self.host.background {
-            return self.media_message(MediaMessage::Indexed(work()));
+            return self.media_message(MediaMessage::Indexed(Ok(work())));
         }
-        Task::perform(blocking(work), |index| {
-            Message::Media(MediaMessage::Indexed(
-                index.unwrap_or_else(|| Arc::new((Vec::new(), false))),
-            ))
-        })
+        Task::perform(blocking(work), indexed)
     }
 
     /// Up and Down move the selection, keeping it in view; Right opens the selected folder and
@@ -984,6 +989,12 @@ impl App {
                 ChannelRow::Parameters => {
                     label("Parameters\u{2026}", Message::ChannelParams(channel))
                 }
+                ChannelRow::Presets => label(
+                    "Presets\u{2026}",
+                    Message::PluginPreset(super::presets::PluginPresetMessage::Show(
+                        dawsome_engine::project::ProcessorOwner::Channel(channel),
+                    )),
+                ),
                 ChannelRow::MixerInsert => label(
                     "Mixer insert\u{2026}",
                     command(ChannelCommand::MixerInsert(channel)),
@@ -1621,6 +1632,13 @@ async fn pick_audio(dir: Option<PathBuf>) -> Vec<PathBuf> {
         .collect()
 }
 
+/// The message the search index's background work ends on, `index` none when its worker died.
+fn indexed(index: Option<Arc<(Vec<Entry>, bool)>>) -> Message {
+    Message::Media(MediaMessage::Indexed(
+        index.ok_or_else(|| "its index could not be built".to_owned()),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1658,5 +1676,27 @@ mod tests {
             sample_path(&file, None).is_absolute(),
             "an untitled document"
         );
+    }
+
+    // The search index's worker gone (`blocking` gives none): the Library says why its search
+    // finds nothing, as a folder that cannot be listed does, and the search is answered.
+    #[test]
+    fn a_search_index_that_was_not_built_says_why() {
+        let (mut app, _player) =
+            super::super::tests::app_on(&fixtures().join("f1_four_on_floor.json"));
+        app.browse.indexing = true;
+        let _ = app.update(indexed(None));
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("Cannot search the Library: its index could not be built")
+        );
+        assert!(!app.browse.indexing);
+        let index = app
+            .browse
+            .model
+            .index
+            .as_ref()
+            .expect("the search is answered");
+        assert!(index.0.is_empty() && !index.1);
     }
 }

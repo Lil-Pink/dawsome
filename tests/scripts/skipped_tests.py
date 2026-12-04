@@ -37,7 +37,8 @@ LINE = re.compile(r"SKIPPED (\S+) \[([^\]]+)\]: (.+)")
 # whose presence they take as "fetched", the pairs their calls of tests/support/test_plugins.rs's
 # `fetched(folder, file)` name (crates/cli/tests/vst3_real_plugins.rs, crates/host-vst3/tests/
 # real_plugins.rs and real_windows.rs, crates/host-clap/tests/real_windows.rs; for
-# surge/linux-x86_64 also crates/app/src/app/export.rs's `surge_xt`). A test that looks for
+# surge/linux-x86_64 also crates/app/src/app/export.rs's `surge_xt`; for kit, the instrument sets,
+# crates/app/src/jam_sounds.rs). A test that looks for
 # another file, or a new fetched plugin, changes both.
 FETCHED = {
     "surge/linux-x86_64": "Surge XT.clap",
@@ -45,6 +46,7 @@ FETCHED = {
     "vst3-test/dexed": "Dexed.vst3/Contents/x86_64-linux/Dexed.so",
     "vst3-test/js80p": "js80p.vst3/Contents/x86_64-linux/js80p.so",
     "vst3-test/dpf": "3BandEQ.vst3/Contents/x86_64-linux/3BandEQ.so",
+    "kit": "MANIFEST.json",
 }
 # The system's plugins the tests look for, by the same rule (crates/cli/tests/
 # vst3_real_plugins.rs and crates/host-vst3/tests/real_windows.rs look in /usr/lib/vst3).

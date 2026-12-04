@@ -19,7 +19,7 @@
 //! the accent. Why: they carry meaning the user has learned (a red dot is armed, a blue block a
 //! pattern), and a theme that recoloured them would confuse. One exception, a shade and no
 //! hue: the audio clip's body ([`Palette::audio_clip_body`]), which Gilt's lanes all but
-//! swallowed while they were green, and which it keeps a shade lighter on its brown ones. Nothing else in a set is editable: the sets are constants, and a fourth is one
+//! swallowed while they were green, and which it keeps a shade lighter on its brown ones. Nothing else in a set is editable: the sets are constants, and a new set is one
 //! more of them.
 
 use iced::Color;
@@ -195,9 +195,9 @@ const fn veil(rgb: u32, alpha: f32) -> Color {
     }
 }
 
-/// Today's look, the default: the constants the app drew with before themes, bit for bit but
-/// the white keys, a shade down since (B4B9BF, was CFD3D8), and two changes since: the secondary
-/// text 9FA3A9 (the dim text's sites that label live information; the rest, the disabled text,
+/// The look the app always had (Slate is the default, [`ThemeId`]): the constants the app drew
+/// with before themes, bit for bit but the white keys, a shade down since (B4B9BF, was CFD3D8),
+/// and two changes since: the secondary text 9FA3A9 (the dim text's sites that label live information; the rest, the disabled text,
 /// keep its 6E747C), the unlit steps a shade down (34383E and 2A2E34, were 4A4F57 and 3A3E45).
 /// The secondary text is the text's CIE L* times Slate's share (`gen_ui_contrast.py`); the
 /// picker's rows are hand-set (the panel-to-hover law gives 303439 and 393D43).

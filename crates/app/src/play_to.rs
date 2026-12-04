@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use dawsome_engine::dsp::loudness::Loudness;
 use dawsome_engine::plan::PlayMode;
 use dawsome_engine::processor::{ProcessorHost, Registry};
-use dawsome_engine::project::{Channel, ChannelId, PatternId, Project};
+use dawsome_engine::project::{Channel, ChannelId, PatternId, ProcessorOwner, Project};
 use dawsome_engine::time::{self, Ticks};
 use dawsome_engine::transport::Control;
 use dawsome_host_clap::{ClapHost, PluginSetup, RenderPump};
@@ -62,9 +62,14 @@ pub struct PlayTo {
     pub quantize: bool,
     pub count_in: bool,
     pub save_to: Option<PathBuf>,
+    /// A preset loaded before the render plays (`--load-preset`), as the window loads one.
+    pub load_preset: Option<PresetPick>,
     pub stream_threshold: Option<u64>,
     pub midi_events: Option<PathBuf>,
     pub cache_dir: Option<PathBuf>,
+    /// The folders `load_preset` lists a VST3 plugin's preset files from; none: the standard
+    /// ones.
+    pub vst3_presets: Vec<PathBuf>,
     /// Print the pattern's notes once this many calls have played (`--dump-notes-at`): what a
     /// take of notes has written by then. Read-only.
     pub dump_notes_at: Option<u64>,
@@ -164,6 +169,13 @@ pub enum PlayToError {
     Session(#[from] SessionError),
     #[error("refusing to write {}: it is also an input file of this project", path.display())]
     OutputIsInput { path: PathBuf },
+    #[error("no preset “{name}” under “{category}” in the plugin's preset list")]
+    NoPreset { category: String, name: String },
+    #[error("could not load “{name}”: {reason}")]
+    PresetRefused { name: String, reason: String },
+    /// The plugin took the preset but neither said it loaded nor changed its state.
+    #[error("{0}")]
+    PresetNotLoaded(String),
     #[error("{bars} bars are too long for one WAV file (4 GiB at most)")]
     TooLong { bars: u32 },
     #[error("cannot write {}: {source}", path.display())]
@@ -219,7 +231,10 @@ pub fn run_with(
     plugins: Option<&PluginSetup>,
     live: Live<'_>,
 ) -> Result<(), PlayToError> {
-    let opened = project_file::open(project)?;
+    let mut opened = project_file::open(project)?;
+    if let Some(pick) = &request.load_preset {
+        opened.project = preloaded(opened.project, &opened.samples_dir, plugins, request, pick)?;
+    }
     let instrument_window = live
         .instrument_window
         .filter(|channel| opened.project.channels.contains_key(channel));
@@ -297,6 +312,213 @@ pub fn run_with(
         project_file::write_atomically(target, json.as_bytes())?;
     }
     Ok(())
+}
+
+/// A preset `--load-preset` names: where the plugin plays, the preset's category with `/` between
+/// folder names (as `presets::category_label` shows them with ` › `) and its name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresetPick {
+    pub owner: ProcessorOwner,
+    pub category: String,
+    pub name: String,
+}
+
+/// The longest a preset load may take to show before the render plays: 2 s of audio, the
+/// window's wait ([`crate::app`]'s `LOAD_WAIT`).
+const PRESET_WAIT_FRAMES: u64 = 2 * 48_000;
+
+/// `project` with `pick` loaded into its plugin, as the window loads a preset (through the
+/// same [`ask_plugin`] and [`changed_since`]): the plugin's index opened (a preset child of
+/// this program when it is not current), the preset asked for on this thread, the player run
+/// with the transport stopped until the plugin says it loaded (some apply a preset on their
+/// audio thread) or 2 s of audio passed, and the state captured into the document when it
+/// moved from the plugin's own state before the call. A preset the plugin neither reported
+/// nor showed fails the run: a stopped, silent player never asks a plugin that applies presets
+/// on its audio thread to process, so its preset never lands here. A problem the plugin reports
+/// with a preset it took is a warning on stderr.
+///
+/// [`ask_plugin`]: crate::app::presets::ask_plugin
+/// [`changed_since`]: crate::app::presets::changed_since
+fn preloaded(
+    project: Project,
+    samples_dir: &Path,
+    plugins: Option<&PluginSetup>,
+    request: &PlayTo,
+    pick: &PresetPick,
+) -> Result<Project, PlayToError> {
+    use dawsome_engine::edit::Edit;
+    use dawsome_engine::processor::{NoticeKind, PresetAt};
+    use dawsome_host_common::presets::{self, PresetRequest};
+    use dawsome_host_common::scan::ChildCommand;
+
+    let refused = |reason: String| PlayToError::PresetRefused {
+        name: pick.name.clone(),
+        reason,
+    };
+    let reference = match pick.owner {
+        ProcessorOwner::Channel(id) => project.channels.get(&id).and_then(|c| c.processor.clone()),
+        ProcessorOwner::Effect(id) => project.mixer.effect(id).map(|(_, e)| e.processor.clone()),
+    }
+    .ok_or_else(|| refused("no plugin plays there".into()))?;
+    if reference.id.starts_with("vst3:") {
+        return vst3_preloaded(project, samples_dir, plugins, request, pick, &reference.id);
+    }
+    let plugin = reference
+        .id
+        .strip_prefix("clap:")
+        .ok_or_else(|| refused("not a CLAP plugin".into()))?;
+    let setup = plugins.ok_or_else(|| refused("no plugins are found in this run".into()))?;
+    let wanted = std::collections::BTreeSet::from([(PluginFormat::Clap, plugin.to_owned())]);
+    let (catalogue, _) = setup.catalogue_for_plugins(&wanted);
+    let (record, _) = catalogue
+        .find(PluginFormat::Clap, plugin)
+        .ok_or_else(|| refused("the plugin is not installed".into()))?;
+    let dir = match &request.cache_dir {
+        Some(dir) => dir.join("presets"),
+        None => presets::default_dir().ok_or_else(|| refused("no cache folder".into()))?,
+    };
+    let program = std::env::current_exe().map_err(|error| refused(error.to_string()))?;
+    let opened = presets::open(
+        &PresetRequest {
+            file: record.file.clone(),
+            dir,
+            child: ChildCommand {
+                program,
+                args: vec![crate::PRESET_SCAN_CHILD.into()],
+            },
+            limits: presets::LIMITS,
+        },
+        &mut |_| {},
+    );
+    let preset = presets::rows(&opened.index, &reference.id)
+        .into_iter()
+        .find(|preset| preset.category == pick.category && preset.name == pick.name)
+        .ok_or_else(|| PlayToError::NoPreset {
+            category: pick.category.clone(),
+            name: pick.name.clone(),
+        })?;
+    let at = PresetAt {
+        path: preset.path.clone(),
+        key: preset.key.clone(),
+    };
+    let sample_rate = u64::from(project.sample_rate);
+    let (mut session, mut player) = preset_session(project, samples_dir, plugins)?;
+    let host = session
+        .registry()
+        .host(&reference.id)
+        .ok_or_else(|| refused("the plugin is not running".into()))?;
+    let prior = crate::app::presets::ask_plugin(host, pick.owner, &at)
+        .map_err(|error| refused(error.to_string()))?;
+    let mut block = vec![[0.0f32; 2]; BLOCK_FRAMES];
+    let calls = PRESET_WAIT_FRAMES * sample_rate / 48_000 / BLOCK_FRAMES as u64;
+    let mut said = false;
+    for _ in 0..calls {
+        player.process(&mut block);
+        for notice in host.tick() {
+            match notice.kind {
+                NoticeKind::PresetLoaded(_) if notice.owner == pick.owner => said = true,
+                NoticeKind::Failed(reason) if notice.owner == pick.owner => {
+                    return Err(refused(reason))
+                }
+                NoticeKind::PresetProblem(message) if notice.owner == pick.owner => eprintln!(
+                    "dawsome-app: warning: \u{201c}{}\u{201d} loaded with a problem: {message}",
+                    pick.name
+                ),
+                _ => {}
+            }
+        }
+        if said {
+            break;
+        }
+    }
+    match crate::app::presets::changed_since(host, pick.owner, prior.as_deref()) {
+        Some(captured) => {
+            session.apply(Edit::SetProcessorState {
+                owner: pick.owner,
+                state: Some(captured.state),
+            })?;
+        }
+        // Said and unchanged: the preset is the state the plugin was in.
+        None if said => {}
+        None => {
+            return Err(PlayToError::PresetNotLoaded(
+                crate::app::presets::not_loaded(&pick.name),
+            ))
+        }
+    }
+    Ok(session.project().clone())
+}
+
+/// `project` opened as the window opens it, with `plugins`' hosts: where the door loads a
+/// preset.
+fn preset_session(
+    project: Project,
+    samples_dir: &Path,
+    plugins: Option<&PluginSetup>,
+) -> Result<(Session, dawsome_engine::realtime::Player), PlayToError> {
+    let hosts = plugin_hosts(&project, plugins);
+    let mut registry = Registry::native();
+    for host in hosts.boxed() {
+        registry.add_host(host);
+    }
+    let mode = Session::mode_for(&project, false);
+    Ok(Session::open_with_library(
+        project,
+        samples_dir.to_path_buf(),
+        mode,
+        registry,
+        Playback::offline(None),
+        Vec::new(),
+    )?)
+}
+
+/// [`preloaded`] for a VST3 plugin, `plugin` its id: its preset files listed from
+/// `request.vst3_presets` (else the standard folders), the one picked read whole and checked as
+/// the window does ([`vst3_state`]), and its states applied as the window applies them
+/// ([`apply_state`]), the plugin's host loading them into it. A file refused, or a state the
+/// plugin refuses, fails the run.
+///
+/// [`vst3_state`]: crate::app::presets::vst3_state
+/// [`apply_state`]: crate::app::presets::apply_state
+fn vst3_preloaded(
+    project: Project,
+    samples_dir: &Path,
+    plugins: Option<&PluginSetup>,
+    request: &PlayTo,
+    pick: &PresetPick,
+    plugin: &str,
+) -> Result<Project, PlayToError> {
+    use dawsome_host_common::presets;
+
+    let refused = |reason: String| PlayToError::PresetRefused {
+        name: pick.name.clone(),
+        reason,
+    };
+    let class = plugin.strip_prefix("vst3:").unwrap_or(plugin);
+    let setup = plugins.ok_or_else(|| refused("no plugins are found in this run".into()))?;
+    let wanted = std::collections::BTreeSet::from([(PluginFormat::Vst3, class.to_owned())]);
+    let (catalogue, _) = setup.catalogue_for_plugins(&wanted);
+    let (file, record) = catalogue
+        .find(PluginFormat::Vst3, class)
+        .ok_or_else(|| refused("the plugin is not installed".into()))?;
+    let roots = crate::vst3_preset_folders(&request.vst3_presets);
+    let index = dawsome_host_vst3::presets::list(&roots, record, &file.file);
+    let preset = presets::rows(&index, plugin)
+        .into_iter()
+        .find(|preset| preset.category == pick.category && preset.name == pick.name)
+        .ok_or_else(|| PlayToError::NoPreset {
+            category: pick.category.clone(),
+            name: pick.name.clone(),
+        })?;
+    let captured = crate::app::presets::vst3_state(preset, plugin).map_err(refused)?;
+    let (mut session, _player) = preset_session(project, samples_dir, plugins)?;
+    if session.registry().host(plugin).is_none() {
+        return Err(refused("the plugin is not running".into()));
+    }
+    let applied =
+        crate::app::presets::apply_state(&mut session, pick.owner, plugin, captured.state)?;
+    applied.taken.map_err(refused)?;
+    Ok(session.project().clone())
 }
 
 /// What a render did, beyond writing its file.

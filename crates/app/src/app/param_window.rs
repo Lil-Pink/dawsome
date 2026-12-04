@@ -23,7 +23,8 @@ use super::{App, DragTarget, Message, WindowChange};
 use crate::desktop::{self, PopOut};
 use crate::settings::WindowPlace;
 use crate::ui::panels::Panel;
-use crate::ui::param_window::{self as view, ParamMessage, SliderPress};
+use crate::ui::param_window::{self as view, Page, ParamMessage, SliderPress};
+use crate::ui::presets as presets_view;
 
 /// The parameter window's own window.
 pub(super) struct ParamWindow {
@@ -40,6 +41,22 @@ pub(super) struct ParamWindow {
     scroll_due: bool,
     /// `--scroll end`: the list starts at its end once its window has opened.
     pub to_end: bool,
+    /// The page shown, while the window is open.
+    pub page: Page,
+    /// The Presets page's filter and scroll, while the window is open on one plugin.
+    pub presets: PresetPage,
+}
+
+/// What the Presets page keeps of its own while the window is open on one plugin.
+#[derive(Debug, Default)]
+pub(super) struct PresetPage {
+    pub filter: String,
+    /// How far its list is scrolled up, in pixels, as it last said.
+    pub scroll: f32,
+    /// An item of the list Up or Down loaded, to scroll into view at the next sync.
+    reveal: Option<usize>,
+    /// The page was opened: its marked row is scrolled into view once its list is there.
+    pub reveal_mark: bool,
 }
 
 impl ParamWindow {
@@ -52,7 +69,15 @@ impl ParamWindow {
             above: false,
             scroll_due: false,
             to_end: false,
+            page: Page::Parameters,
+            presets: PresetPage::default(),
         }
+    }
+
+    /// Item `item` of the Presets page's list (titles counted) is scrolled into view at the
+    /// next sync.
+    pub fn reveal_preset(&mut self, item: usize) {
+        self.presets.reveal = Some(item);
     }
 
     /// The list was built anew: its scroll is the one to show.
@@ -90,6 +115,42 @@ impl App {
             }
             _ => Task::none(),
         };
+        if self.params.presets.reveal_mark && self.params.page == Page::Presets {
+            if let Some(owner) = self.panel.as_ref().map(|panel| panel.owner) {
+                let view = self.preset_view(owner);
+                if let presets_view::PresetList::Lines(lines) = &view.list {
+                    let marked = lines.iter().position(|line| {
+                        matches!(line, presets_view::PresetLine::Row { marked: true, .. })
+                    });
+                    self.params.presets.reveal = marked;
+                    self.params.presets.reveal_mark = false;
+                }
+            }
+        }
+        let reveal = match self.params.presets.reveal.take() {
+            Some(item) if self.params.page == Page::Presets => {
+                let height = presets_view::list_height(self.param_window_size().height);
+                let top = item as f32 * view::ROW_HEIGHT;
+                let scroll = self.params.presets.scroll;
+                let to = if top < scroll {
+                    Some(top)
+                } else if top + view::ROW_HEIGHT > scroll + height {
+                    Some(top + view::ROW_HEIGHT - height)
+                } else {
+                    None
+                };
+                to.map_or_else(Task::none, |y| {
+                    operation::scroll_to(
+                        presets_view::LIST,
+                        AbsoluteOffset {
+                            x: None,
+                            y: Some(y),
+                        },
+                    )
+                })
+            }
+            _ => Task::none(),
+        };
         let window = match (self.panel.is_some(), self.params.window) {
             (true, None) => {
                 let settings = desktop::pop_out_settings(
@@ -106,13 +167,16 @@ impl App {
             (false, Some(id)) => {
                 self.params.window = None;
                 self.params.size = None;
+                // The page is the open window's: the next opening's row picks its own.
+                self.params.page = Page::Parameters;
+                self.params.presets = PresetPage::default();
                 self.remember_param_place();
                 window::close(id)
             }
             (true, Some(id)) if restack => window::set_level(id, level),
             _ => Task::none(),
         };
-        Task::batch([window, scroll])
+        Task::batch([window, scroll, reveal])
     }
 
     /// The parameter window opened, was resized or moved: its place is kept.
@@ -148,10 +212,13 @@ impl App {
         self.panel = None;
     }
 
-    /// Esc in the parameter window: the automation menu open over its list first, else the
-    /// window.
+    /// Esc in the parameter window: the automation menu open over its list first, then the
+    /// Presets page's filter, else the window.
     pub(super) fn escape_params(&mut self) {
-        if self
+        if self.params.page == Page::Presets && !self.params.presets.filter.is_empty() {
+            self.params.presets.filter.clear();
+            self.params.presets.scroll = 0.0;
+        } else if self
             .automate
             .as_ref()
             .is_some_and(|menu| menu.over == Over::Params)
@@ -168,6 +235,18 @@ impl App {
             return;
         };
         match message {
+            ParamMessage::Page(page) => {
+                let owner = panel.owner;
+                self.params.page = page;
+                if page == Page::Presets {
+                    self.plugin_preset_message(super::presets::PluginPresetMessage::Open(owner));
+                }
+            }
+            ParamMessage::Filter(words) => {
+                self.params.presets.filter = words;
+                self.params.presets.scroll = 0.0;
+            }
+            ParamMessage::PresetsScrolled(scroll) => self.params.presets.scroll = scroll,
             ParamMessage::Scrolled(scroll) => {
                 if scroll != panel.scroll {
                     panel.scroll = scroll;
@@ -227,11 +306,15 @@ impl App {
                 .into();
         };
         let size = self.param_window_size();
+        let page = self.params.page;
+        let presets = (page == Page::Presets).then(|| self.preset_view(panel.owner));
         view::view(view::View {
             panel,
             menu: self.params_automate_menu_view(crate::ui::instrument_window::HINT_HEIGHT),
             size,
             hint: self.param_hint(),
+            page,
+            presets,
         })
     }
 
@@ -244,6 +327,11 @@ impl App {
 
     /// The parameter window's foot line: its gestures, and how to close it.
     pub(super) fn param_hint(&self) -> String {
+        if self.params.page == Page::Presets {
+            return "Click a preset to load it \u{b7} Up, Down: the next one \u{b7} Ctrl+Z: the one \
+                    before \u{b7} Esc closes"
+                .to_owned();
+        }
         "Drag a slider (Shift: fine) \u{b7} double-click: its default \u{b7} right-click: automate \
          \u{b7} Esc closes"
             .to_owned()
@@ -259,6 +347,50 @@ impl App {
             return self.headless.fail(&refused).map(Message::Headless);
         }
         self.dump_params()
+    }
+
+    /// `--open-presets`: the parameter window opened on `owner`'s plugin at start on its Presets
+    /// page, as the menus' Presets… open it, `filter` typed in its box; the run fails when
+    /// `owner` plays no plugin.
+    pub fn open_presets_at_start(
+        &mut self,
+        owner: ProcessorOwner,
+        filter: Option<String>,
+    ) -> Task<Message> {
+        self.plugin_preset_message(super::presets::PluginPresetMessage::Show(owner));
+        if self.panel.is_none() {
+            let refused = format!("--open-presets: {owner:?} has no plugin to list");
+            return self.headless.fail(&refused).map(Message::Headless);
+        }
+        self.params.presets.filter = filter.unwrap_or_default();
+        Task::none()
+    }
+
+    /// `--dump-presets`: the Presets page of the parameter window's plugin written out, as the
+    /// run quits; the run fails when the file cannot be written.
+    pub(super) fn dump_presets(&self) -> Task<Message> {
+        let Some(path) = &self.headless_presets_dump else {
+            return Task::none();
+        };
+        let owner = self
+            .panel
+            .as_ref()
+            .map(|panel| panel.owner)
+            .or(self.presets.at_start.as_ref().map(|pick| pick.owner))
+            .or(self.loaded_at_start);
+        let Some(owner) = owner else {
+            return self
+                .headless
+                .fail("--dump-presets: no plugin's presets are open")
+                .map(Message::Headless);
+        };
+        match std::fs::write(path, self.presets_dump(owner)) {
+            Ok(()) => Task::none(),
+            Err(error) => {
+                let refused = format!("cannot write {}: {error}", path.display());
+                self.headless.fail(&refused).map(Message::Headless)
+            }
+        }
     }
 
     /// `--dump-params`: the parameter window's list written out, while it is open; the run
@@ -586,7 +718,8 @@ mod tests {
     }
 
     // A right-click on a plugin channel's name opens the channel's menu,
-    // as a sampler's does, with "Plugin window…" and "Parameters…" after "Instrument window…";
+    // as a sampler's does, with "Plugin window…", "Parameters…" and "Presets…" after
+    // "Instrument window…";
     // its hint says so. "Plugin window…" does what a double press on the name does: the test
     // sine has no window of its own, so its parameter window opens. An audio channel's menu is
     // the rows every kind has.
@@ -606,6 +739,7 @@ mod tests {
                 R::InstrumentWindow,
                 R::PluginWindow,
                 R::Parameters,
+                R::Presets,
                 R::MixerInsert,
                 R::Rename,
                 R::Clone,

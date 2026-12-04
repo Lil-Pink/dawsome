@@ -1,5 +1,5 @@
 {
-  "_about": "Every genre's numbers for Jam, in one place: the engine reads this file (crates/engine/src/jam.rs) and so does the known-answer generator (tests/fixtures/gen_p36_expected.py). To tune a genre: change a number here, run scripts/python.sh -I tests/fixtures/gen_p36_expected.py --write tests/fixtures, look at what moved in p36_expected.json, then run scripts/check.sh. A hit: step 0 to 15, half (half a step later), length in steps (chords, bass), pitch (bass only: root, fifth, octave_up, octave_down, next_degree), chance or unless in per cent (neither: always), and base (a velocity in hundredths, less the part's jitter) or exact (no jitter). A part: hits, either (one chance a bar picks then or otherwise) or last_bar, with jitter (how far below its base a velocity may fall, 16 hundredths unless given). Each voice, the chords, the bass and the melody are lists of variants: a roll draws one of each (none when there is one), and a variant's _note says in plain words how it goes. A drum, chord or bass variant is a list of parts, drawn in order; a melody variant has its own count, starts and late chance, the band its notes walk in (low and high keys, an octave or more apart) and the most steps a note lasts (max_length).",
+  "_about": "Every genre's numbers for Jam, in one place: the engine reads this file (crates/engine/src/jam.rs) and so does the known-answer generator (tests/fixtures/gen_p36_expected.py). To tune a genre: change a number here, run scripts/python.sh -I tests/fixtures/gen_p36_expected.py --write tests/fixtures, look at what moved in p36_expected.json, then run scripts/check.sh. A hit: step 0 to 15, half (half a step later), length in steps (chords, bass), pitch (bass only: root, fifth, octave_up, octave_down, next_degree), chance or unless in per cent (neither: always), and base (a velocity in hundredths, less the part's jitter) or exact (no jitter). A part: hits, either (one chance a bar picks then or otherwise) or last_bar, with jitter (how far below its base a velocity may fall, 16 hundredths unless given). Each voice, the chords, the bass and the melody are lists of variants: a roll draws one of each (none when there is one), and a variant's _note says in plain words how it goes. A drum, chord or bass variant is a list of parts, drawn in order; a melody variant has its own count, starts and late chance, the band its notes walk in (low and high keys, an octave or more apart) and the most steps a note lasts (max_length). A drum, chord or bass variant may carry cycle_bars (1 to 8): its hits are drawn on the pattern's first cycle_bars bars, and every later bar plays the hits of bar (bar mod cycle_bars) again, velocities and all, with no draw, so the part loops as a groove; a last_bar part still draws on the last bar, the turn back to the top. A bass variant may carry follow_kick: when the pattern has a kick (the first drums part whose map has one, its hits on that key), the bass plays a note on each kick instead of its parts, held to the next kick in the bar or to the bar's end, at most max_length steps; the bar's first note is the chord's root at base, each later one an octave down on chance octave_down, else the next degree on chance next_degree, else the root, at later_base. Those choices and a velocity jitter(jitter) are drawn for every step of cycle_bars bars before the bass's bars, so the bass loops with the kick; its parts are drawn as well and are the bass when no kick plays.",
   "genres": {
     "lofi": {
       "name": "Lo-fi",
@@ -363,27 +363,36 @@
       "minor_progressions": [[1, 6, 7, 1], [1, 1, 6, 7], [1, 6, 4, 5], [1, 4, 6, 1], [6, 4, 1, 7], [1, 7, 6, 5]],
       "major_progressions": [[1, 5, 6, 4], [6, 4, 1, 5], [1, 4, 6, 5], [4, 1, 5, 6], [1, 6, 4, 5], [6, 5, 4, 5]],
       "kick": [
-        {"_note": "beat 1, then kicks on the and of 2, the and of 3 and the a of 4 by chance", "parts": [
+        {"_note": "beat 1, then kicks on the and of 2, the and of 3 and the a of 4 by chance, drawn for two bars and looped; a pickup on the and of 4 on the last bar half the time", "cycle_bars": 2, "parts": [
             {"hits": [
               {"step": 0, "base": 90},
               {"step": 6, "chance": 50, "base": 90},
               {"step": 10, "chance": 60, "base": 90},
               {"step": 13, "chance": 35, "base": 90}
+            ]},
+            {"last_bar": [
+              {"step": 14, "chance": 50, "base": 80}
             ]}
           ]},
-        {"_note": "sparse: beat 1 and the a of 2 most bars, the a of 3 now and then", "parts": [
+        {"_note": "sparse: beat 1, the a of 2 most bars, the a of 3 now and then, drawn for two bars and looped; a pickup on the and of 4 on the last bar half the time", "cycle_bars": 2, "parts": [
             {"hits": [
               {"step": 0, "base": 95},
               {"step": 7, "chance": 70, "base": 85},
               {"step": 11, "chance": 40, "base": 80}
+            ]},
+            {"last_bar": [
+              {"step": 14, "chance": 50, "base": 80}
             ]}
           ]},
-        {"_note": "bouncy: beat 1, the a of 1 often, the and of 3, a pickup after it now and then", "parts": [
+        {"_note": "bouncy: beat 1, the a of 1 often, the and of 3, a pickup after it now and then, drawn for two bars and looped; a pickup on the and of 4 on the last bar half the time", "cycle_bars": 2, "parts": [
             {"hits": [
               {"step": 0, "base": 95},
               {"step": 3, "chance": 60, "base": 80},
               {"step": 10, "base": 90},
               {"step": 11, "chance": 50, "base": 75}
+            ]},
+            {"last_bar": [
+              {"step": 14, "chance": 50, "base": 80}
             ]}
           ]}
       ],
@@ -408,12 +417,6 @@
         {"_note": "a clap with the snare on beat 3", "parts": [
             {"hits": [
               {"step": 8, "base": 80}
-            ]}
-          ]},
-        {"_note": "a clap on beat 3 and a late one on the a of 4 now and then", "parts": [
-            {"hits": [
-              {"step": 8, "base": 80},
-              {"step": 15, "chance": 30, "base": 60}
             ]}
           ]}
       ],
@@ -520,14 +523,14 @@
           ]}
       ],
       "bass": [
-        {"_note": "a long 808 root, a short one on the and of 3, an octave drop on beat 4 by chance", "parts": [
+        {"_note": "a long 808 root, a short one on the and of 3, an octave drop on beat 4 by chance; with a kick in the Jam, an 808 on every kick instead, the root first, an octave drop now and then", "follow_kick": {"cycle_bars": 2, "base": 90, "later_base": 80, "jitter": 8, "octave_down": 40, "max_length": 8}, "parts": [
             {"jitter": 8, "hits": [
               {"step": 0, "length": 8, "base": 90},
               {"step": 10, "length": 2, "chance": 50, "base": 80},
               {"step": 12, "length": 4, "pitch": "octave_down", "chance": 40, "base": 80}
             ]}
           ]},
-        {"_note": "808 slides: long root, an octave drop on the and of 2, root on the a of 3, a slide up at the end", "parts": [
+        {"_note": "808 slides: long root, an octave drop on the and of 2, root on the a of 3, a slide up at the end; with a kick in the Jam, an 808 on every kick instead, the root first, an octave drop or a step up now and then", "follow_kick": {"cycle_bars": 2, "base": 90, "later_base": 80, "jitter": 8, "octave_down": 40, "next_degree": 30, "max_length": 8}, "parts": [
             {"jitter": 8, "hits": [
               {"step": 0, "length": 6, "base": 90},
               {"step": 6, "length": 4, "pitch": "octave_down", "chance": 60, "base": 80},

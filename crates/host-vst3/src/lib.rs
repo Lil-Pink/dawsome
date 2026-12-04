@@ -2,6 +2,8 @@
 //! MIT VST 3 SDK's interfaces) lives only here: the engine sees plugins through its own
 //! [`dawsome_engine::processor::ProcessorHost`] port, which [`Vst3Host`] implements.
 //!
+//! - [`presets`]: a plugin's `.vstpreset` files listed from the standard folders (no plugin
+//!   code runs) and read whole for a load.
 //! - [`scan`]: the scan child's half for `.vst3` modules ([`scan::describe_module`]); the parent
 //!   half, the process tree and the one catalogue of every format are `dawsome_host_common`'s.
 //! - [`Vst3Host`]: loads modules once (only as a scan child loaded them), creates component and
@@ -42,6 +44,7 @@ mod mapping;
 mod module;
 mod parts;
 mod preset;
+pub mod presets;
 mod processor;
 pub mod scan;
 #[cfg(test)]

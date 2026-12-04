@@ -42,6 +42,9 @@ mod panel_windows;
 mod param_window;
 mod patterns;
 mod plugins;
+pub(crate) mod presets;
+#[cfg(test)]
+mod rack_menu_scroll_tests;
 mod recording;
 mod rehearse;
 mod reset;
@@ -130,6 +133,7 @@ pub use key_input::KeyInput;
 pub use landing::{at_start as landing_at_start, Landing};
 pub use patterns::{PatternMessage, RENAME_INPUT as PATTERN_RENAME_INPUT, SWING_STEP};
 use plugins::PluginDrag;
+pub use presets::PresetSetup;
 pub use recording::{RecordMessage, TakeKind};
 pub use signatures::{SignatureMessage, SIGNATURE_MENU_INPUT};
 
@@ -340,6 +344,11 @@ pub enum Message {
     NoteEdit(crate::ui::roll::NoteEdit),
     /// The Quantize dialog.
     Quantize(crate::ui::roll::QuantizeMessage),
+    Chord(crate::ui::roll::ChordMessage),
+    /// A control of the piano roll's Arpeggiate window.
+    Arpeggiate(crate::ui::roll::ArpMessage),
+    /// The piano roll's Strum window: opened, changed, applied or put away.
+    Strum(crate::ui::roll::StrumMessage),
     /// The output devices a look in the background found, or why it could not look.
     OutputsListed(Result<Vec<crate::audio::ListedOutput>, String>),
     /// The input devices a look in the background found, or why it could not look.
@@ -421,6 +430,8 @@ pub enum Message {
     Browser(BrowserMessage),
     /// Background loading, imports and drops of sound files.
     Media(MediaMessage),
+    /// The Presets page and the menus' Presets…: a plugin's preset list opened, a preset loaded.
+    PluginPreset(presets::PluginPresetMessage),
     /// The Record button, its menu and keys.
     Record(RecordMessage),
     /// A right press on a rack knob, at this point of the rack's canvas.
@@ -677,6 +688,8 @@ pub struct App {
     clipboard: Option<crate::ui::note_ops::Clip>,
     /// The Quantize dialog, while it is open.
     quantize_form: Option<crate::ui::roll::QuantizeForm>,
+    /// The helper window open over the piano roll beside Quantize's (Chord…), with its choice.
+    helper: Option<crate::ui::roll::HelperForm>,
     /// The notes played live now, as the player reported them: the piano roll shows its
     /// channel's.
     live_notes: crate::ui::live_notes::LiveNotes,
@@ -718,6 +731,8 @@ pub struct App {
     scan: Option<mpsc::Receiver<Scanned>>,
     /// Plugins whose state is captured into the document once the time given comes.
     captures: BTreeMap<ProcessorOwner, Instant>,
+    /// Plugins' preset indexes, opened off this thread, and preset loads waiting to show.
+    presets: presets::Presets,
     /// The plugin hosts of exports rendering on their workers, made and served here, each kept
     /// until its worker and its instances are done ([`crate::play_to::RenderHosts`]).
     render_hosts: Vec<crate::play_to::RenderHosts>,
@@ -838,6 +853,11 @@ pub struct App {
     /// Where a scripted run writes the parameter window's list once `--open-plugin` or
     /// `--open-params` opens it (`--dump-params`).
     params_dump: Option<std::path::PathBuf>,
+    /// `--dump-presets`: where the Presets page is written as the run quits.
+    headless_presets_dump: Option<std::path::PathBuf>,
+    /// `--load-preset` in a window run: the plugin it loads into, which `--dump-presets`
+    /// writes of when no parameter window is open.
+    loaded_at_start: Option<ProcessorOwner>,
     /// What the app may touch outside its window.
     host: Host,
     /// The open document's name and file.
@@ -1017,6 +1037,7 @@ impl App {
                 .with_zoom(settings.roll_zoom()),
             clipboard: None,
             quantize_form: None,
+            helper: None,
             live_notes: crate::ui::live_notes::LiveNotes::default(),
             capture: crate::capture::Capture::default(),
             rehearsal: None,
@@ -1058,6 +1079,7 @@ impl App {
             panel_plugin: None,
             scan: None,
             captures: BTreeMap::new(),
+            presets: presets::Presets::default(),
             render_hosts: Vec::new(),
             big_states: std::collections::BTreeSet::new(),
             window_size,
@@ -1112,6 +1134,8 @@ impl App {
             headless: headless::Runner::new(script.clone(), Arc::clone(&script_failed)),
             scripted_plugin: script.open_plugin,
             params_dump: script.dump_params.clone(),
+            headless_presets_dump: script.dump_presets.clone(),
+            loaded_at_start: None,
             host,
             document: start.document.clone(),
             files: files::Files::default(),
@@ -1243,8 +1267,14 @@ impl App {
         // Why after every message too: a panel closes on several paths (its key, its button,
         // the make-room rule), and a scroll bar's thumb held as it went gets no release, which
         // would keep its view from following the playhead.
+        // A helper window open over the roll goes with it, unapplied (F7, the make-room rule):
+        // its Apply acts through the roll, so a window left without one would do nothing.
         if !self.panels.piano_roll {
             self.roll.let_go_of_bar();
+            if self.helper.is_some() || self.quantize_form.is_some() {
+                self.close_helper();
+                self.close_quantize();
+            }
         }
         if !self.panels.playlist {
             self.arranger.let_go_of_bar();
@@ -1933,6 +1963,9 @@ impl App {
                 self.note_edit(edit);
             }
             Message::Quantize(message) => self.quantize_message(message),
+            Message::Chord(message) => self.chord_message(message),
+            Message::Arpeggiate(message) => self.arpeggiate_message(message),
+            Message::Strum(message) => self.strum_message(message),
             Message::OutputsListed(listed) => self.listed_outputs = listed,
             Message::InputsListed(listed) => self.input_listing.devices = Some(listed),
             Message::ToggleMetronome => {
@@ -2011,6 +2044,11 @@ impl App {
                 }
             }
             Message::Headless(message) => {
+                // The Presets page is written as the run quits, its loads settled by then.
+                let dumped = match &message {
+                    headless::Message::QuitDue => self.dump_presets(),
+                    _ => Task::none(),
+                };
                 if let headless::Message::Captured(shot) = &message {
                     if let Err(problem) = self.dump_layout(shot) {
                         return self.headless.fail(&problem).map(Message::Headless);
@@ -2027,10 +2065,11 @@ impl App {
                     sample_editor: self.editor.window,
                     panels: self.panel_windows.ids(),
                 };
-                return self
-                    .headless
-                    .update(message, windows)
-                    .map(Message::Headless);
+                return dumped.chain(
+                    self.headless
+                        .update(message, windows)
+                        .map(Message::Headless),
+                );
             }
             Message::File(message) => return self.file_message(message),
             Message::OpenPicker(target) => return self.open_picker(target),
@@ -2058,6 +2097,7 @@ impl App {
             Message::ChannelParams(channel) => {
                 self.focus = Panel::Rack;
                 self.open_panel(ProcessorOwner::Channel(channel));
+                self.params.page = crate::ui::param_window::Page::Parameters;
             }
             Message::OpenSelectedChannel if self.browser_has_keys() => {
                 return self.browser_message(BrowserMessage::Key(Nav::Enter));
@@ -2095,6 +2135,7 @@ impl App {
             Message::Browser(BrowserMessage::Key(_)) if !self.browser_has_keys() => {}
             Message::Browser(message) => return self.browser_message(message),
             Message::Media(message) => return self.media_message(message),
+            Message::PluginPreset(message) => self.plugin_preset_message(message),
             Message::Record(message) => self.record_message(message),
             Message::KnobMenu { channel, knob, at } => {
                 self.focus = Panel::Rack;
@@ -2382,12 +2423,6 @@ impl App {
         }
         if self.callout == Some(Callout::Shown) {
             layers.push(self.callout_view());
-        }
-        if let Some(form) = &self.quantize_form {
-            layers.push(dialog::overlay_undimmed(dialog::quantize(
-                form,
-                self.quantize_merges(),
-            )));
         }
         layers.extend(self.jam_prompt_view());
         if let Some(content) = self.dialog_view() {
@@ -2890,9 +2925,11 @@ impl App {
         // when the rows fit the panel (no scroll bar), the overlay came out clipped there too,
         // the last row's menu cut at the rack's foot under the panel below (found when the rack
         // lost its "+" row and p5_gain's five rows came to fit; the software renderer drew it
-        // whole).
-        let mut layers: Vec<Element<'_, Message>> = menu.into_iter().collect();
-        layers.push(rack.into());
+        // whole). Under the stack's base layer, the rows, not as its first layer: iced sizes a
+        // stack by its base, and the menu's place (a pin, as big as it is let be) made the
+        // stack as tall as the panel rather than the rows, so the rows jumped back to the first
+        // while a menu was open.
+        let mut layers: Vec<Element<'_, Message>> = vec![rack.into()];
         layers.extend(self.channel_rename_view());
         // A MIDI device held from the Library: which row it is over, outlined.
         if self.browse.dragging_device() {
@@ -2913,9 +2950,10 @@ impl App {
             };
             layers.push(canvas(over).width(Fill).height(size.height).into());
         }
-        let rack: Element<'_, Message> = match layers.len() {
-            1 => layers.remove(0),
-            _ => stack(layers).into(),
+        let rack: Element<'_, Message> = match menu {
+            None if layers.len() == 1 => layers.remove(0),
+            None => stack(layers).into(),
+            Some(menu) => stack(layers).push_under(menu).into(),
         };
         // The rows scroll up and down as before; along, only their steps do, by the bar under
         // them, the light, name and knobs staying put. The bar's row is there at no height
@@ -2940,8 +2978,38 @@ impl App {
         column![rows, row![under_knobs, bar]].into()
     }
 
+    /// The piano roll, with the open helper window (Quantize, Chord, Arpeggiate) over it: at the
+    /// roll's right under its strip, so the notes it previews at the pattern's start stay in
+    /// view, or centred in the window when the roll is too small to hold it
+    /// ([`dialog::beside_roll`]).
     fn piano_roll_view(&self) -> Element<'_, Message> {
-        self.piano_roll().view()
+        let roll = self.piano_roll().view();
+        match self.helper_window() {
+            Some(window) => iced::widget::stack![roll, dialog::beside_roll(window)].into(),
+            None => roll,
+        }
+    }
+
+    /// The open helper window's content, if one is open.
+    fn helper_window(&self) -> Option<Element<'_, Message>> {
+        use crate::ui::roll::HelperForm;
+        if let Some(form) = &self.quantize_form {
+            return Some(dialog::quantize(form, self.quantize_merges()));
+        }
+        match &self.helper {
+            Some(HelperForm::Chord(form)) => {
+                Some(dialog::chord(form, self.chord_keyed(), self.chord_line()))
+            }
+            Some(HelperForm::Arpeggiate(form)) => {
+                Some(dialog::arpeggiate(form, self.arpeggio_line()))
+            }
+            Some(HelperForm::Strum(form)) => {
+                let project = self.session.project();
+                let ms = crate::ui::roll::delay_ms(form.delay, project.tempo, project.ppq);
+                Some(dialog::strum(form, ms, self.strum_line()))
+            }
+            None => None,
+        }
     }
 
     fn piano_roll(&self) -> PianoRoll<'_> {
@@ -2964,6 +3032,7 @@ impl App {
             live: &self.live_notes,
             recording_notes: self.recording.taking_notes(),
             quantize: self.quantize_form,
+            helper: self.helper,
             docked: !self.panels.popped.has(Panel::PianoRoll),
             note_color: self.settings.note_color(),
             player: self.roll_player(),
@@ -3384,8 +3453,17 @@ impl App {
     /// Applies a piano-roll gesture's edit as one undo step and, once it went through, holds
     /// the selection it leaves.
     fn commit_notes(&mut self, commit: Commit) {
+        self.commit_notes_named(commit, None);
+    }
+
+    /// As [`commit_notes`](Self::commit_notes), the undo step named `name` when one is given
+    /// (a helper's, whose edit is a `ReplaceNotes` named by its counts otherwise).
+    fn commit_notes_named(&mut self, commit: Commit, name: Option<&'static str>) {
         self.finish_drag();
-        let result = self.session.apply(commit.edit);
+        let result = match name {
+            Some(name) => self.session.apply_as(commit.edit, name),
+            None => self.session.apply(commit.edit),
+        };
         if let (Ok(()), Some(selection)) = (&result, commit.selection) {
             self.roll.selection = selection;
         }
@@ -3395,13 +3473,22 @@ impl App {
     /// Runs a piano-roll command (Delete, Ctrl+B, the Quantize dialog's Apply) while the piano
     /// roll is open.
     fn note_command(&mut self, command: impl FnOnce(&Roll, &Target) -> Option<Commit>) {
+        self.note_command_named(None, command);
+    }
+
+    /// As [`note_command`](Self::note_command), its undo step named `name` when one is given.
+    fn note_command_named(
+        &mut self,
+        name: Option<&'static str>,
+        command: impl FnOnce(&Roll, &Target) -> Option<Commit>,
+    ) {
         if !self.panels.piano_roll {
             return;
         }
         self.roll.cancel_gesture();
         let target = Target::of(self.session.project(), self.pattern, self.selected_channel);
         if let Some(commit) = target.and_then(|target| command(&self.roll, &target)) {
-            self.commit_notes(commit);
+            self.commit_notes_named(commit, name);
         }
     }
 
@@ -3798,6 +3885,9 @@ impl App {
         self.sync_live_inputs(false);
         // The Library shows each device's channel by name.
         self.browse.cache.clear();
+        // An open Jam reads its band back from the document (an undo, a channel gone or given
+        // another sound).
+        self.reconcile_jam();
         self.report(result);
     }
 
@@ -3899,6 +3989,7 @@ impl App {
         let closed = [
             self.roll.menu.take().is_some(),
             self.close_quantize(),
+            self.close_helper(),
             self.sampler_menu.take().is_some(),
             self.automate.take().is_some(),
             self.arranger.track_menu.take().is_some(),
@@ -3969,6 +4060,11 @@ impl App {
             }
             Some(MixerCommand::PluginParams(effect)) => {
                 self.open_panel(ProcessorOwner::Effect(effect));
+                self.params.page = crate::ui::param_window::Page::Parameters;
+            }
+            Some(MixerCommand::PluginPresets(effect)) => {
+                let owner = ProcessorOwner::Effect(effect);
+                self.plugin_preset_message(presets::PluginPresetMessage::Show(owner));
             }
             Some(MixerCommand::Automate { target, value, at }) => {
                 self.open_automate_menu(target, value, Panel::Mixer, at);

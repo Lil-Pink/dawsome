@@ -50,6 +50,16 @@ pub struct Captured {
     pub bytes: usize,
 }
 
+/// A preset as a plugin's preset index lists it: what loading it takes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresetAt {
+    /// The preset file; `None` for a preset inside the plugin.
+    pub path: Option<String>,
+    /// The plugin's load key for it, passed back exactly as listed: `Some("")` is a key (Surge
+    /// XT's), not the absence of one.
+    pub key: Option<String>,
+}
+
 /// What opening a plugin's window opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Editor {
@@ -97,6 +107,14 @@ pub enum NoticeKind {
         pressed: bool,
         repeat: bool,
     },
+    /// It says it loaded this preset: one the app asked for (some plugins apply a preset on
+    /// their audio thread, after the load call returned), or one picked in its own window. The
+    /// document should capture the state.
+    PresetLoaded(PresetAt),
+    /// It took a preset but reported a problem with it, during the load call that returned
+    /// `Ok` or after: the plugin's own words. The preset is loaded all the same, so this is about
+    /// the preset, not a failure of the plugin.
+    PresetProblem(String),
     /// Its window, and everything inside it, lost the keyboard focus: a key held down now is let
     /// go of in another window, which the app never hears of, so its typed notes end here.
     KeysLost,
@@ -141,6 +159,21 @@ pub trait ProcessorHost {
     /// The state of `owner`'s instance now, which the host also remembers as what the document
     /// holds, so the [`sync_state`](Self::sync_state) that follows the edit changes nothing.
     fn capture_state(&self, owner: ProcessorOwner) -> Result<Captured, HostError>;
+
+    /// The state `owner`'s instance had when it was made with no state of the document's (the
+    /// plugin's own start), as [`capture_state`](Self::capture_state) writes a state: what a
+    /// document holding no state stands for. `None` when the host kept none. Why: a capture of
+    /// that same state is no change of the document's, though the document holds none.
+    fn initial_state(&self, _owner: ProcessorOwner) -> Option<String> {
+        None
+    }
+
+    /// Asks `owner`'s plugin to load the preset at `at`, on this (the main) thread. `Ok` when
+    /// the plugin took it; the plugin may apply it later and say so with a
+    /// [`NoticeKind::PresetLoaded`]. `Failed` with the plugin's reason when it refused it.
+    fn load_preset(&self, _owner: ProcessorOwner, _at: &PresetAt) -> Result<(), HostError> {
+        Err(HostError::Failed("it cannot load presets".into()))
+    }
 
     /// How many frames late `owner`'s plugin says its sound comes out (its latency), when it
     /// says. Nothing compensates it: the command line names it, so a render's delay has a

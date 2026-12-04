@@ -11,6 +11,10 @@
 //! - `dawsome scan [--plugin-path DIR].. [--cache FILE] [--force]` scans the CLAP and VST3
 //!   plugin directories into the plugin catalogue, one child process (`dawsome scan --child
 //!   <file>`) per plugin file or VST3 module.
+//! - `dawsome presets --plugin clap:<id> [--plugin-path DIR].. [--cache FILE] [--cache-dir DIR]
+//!   [--json]` lists the presets the plugin's file offers (CLAP's preset discovery), found by a
+//!   child process (`dawsome scan --presets-child <file>`) and kept in an index file per plugin
+//!   file, used again while the file and its preset folders are unchanged.
 //! - `dawsome smf-import <project.json> <file.mid> <out.json> [--pattern P] [--channel C]` puts
 //!   a MIDI file's notes on one channel of a pattern, as the app's Import MIDI does;
 //!   `dawsome smf-export <project.json> <out.mid> [--pattern P] [--channel C]` writes them out.
@@ -71,6 +75,7 @@ use dawsome_engine::time::MilliBpm;
 use dawsome_engine::transport::Control;
 use dawsome_host_clap::ClapHost;
 use dawsome_host_common::catalogue::{FileStatus, PluginFormat};
+use dawsome_host_common::presets::{self, PresetRequest};
 use dawsome_host_common::scan::{self, ChildCommand, Scanned};
 use dawsome_host_common::{PluginSetup, RenderPump};
 use dawsome_host_vst3::Vst3Host;
@@ -88,6 +93,8 @@ const USAGE: &str = "usage: dawsome render <project.json> <out.wav|out.mp3> [--s
                       [--cache-dir DIR] [--input-feed FILE] [--midi-out-log FILE]
                       [--report FILE]
        dawsome scan [--plugin-path DIR].. [--cache FILE] [--force]
+       dawsome presets --plugin clap:ID [--plugin-path DIR].. [--cache FILE] [--cache-dir DIR]
+                       [--json]
        dawsome smf-import <project.json> <file.mid> <out.json> [--pattern P] [--channel C]
        dawsome smf-export <project.json> <out.mid> [--pattern P] [--channel C]
        dawsome export-midi <project.json> <out.mid>
@@ -144,7 +151,8 @@ const USAGE: &str = "usage: dawsome render <project.json> <out.wav|out.mp3> [--s
   --cache        the plugin catalogue file (default: dawsome/clap-catalogue.json in the user's
                  cache folder)
   --cache-dir    where stretched audio clips are kept (default: dawsome/stretch in the user's
-                 cache folder)
+                 cache folder); (presets) the preset index is kept in its presets folder
+                 (default: dawsome/presets in the user's cache folder)
   --force        scan every plugin file again, also unchanged ones
   --pattern, --channel  (smf-import, smf-export) the pattern and channel a MIDI file is read
                  into or written from, by id (default: the first of each)
@@ -167,6 +175,9 @@ const USAGE: &str = "usage: dawsome render <project.json> <out.wav|out.mp3> [--s
                  out; drums never move (repeatable)
   --auto-tempo   (jam) set the project's tempo to one the seed draws inside the genre's range
   --print        (jam) write the pattern as JSON to stdout
+  --plugin       (presets) the plugin whose presets to list, clap:ID (CLAP only so far)
+  --json         (presets) print one JSON object: the index's status, counts and errors, and
+                 the presets in the order listed
 render writes pattern 1 (with --song, the playlist; with --channel, that channel's notes
 alone) as a WAV or MP3 file, the same audio the app plays; scan finds the CLAP and VST3 plugins and writes the plugin catalogue; smf-import
 puts a MIDI file's notes on one channel of a pattern, and smf-export writes them out as a MIDI
@@ -331,6 +342,15 @@ struct ScanArgs {
     force: bool,
 }
 
+/// The arguments of `dawsome presets`.
+struct PresetsArgs {
+    plugins: PluginArgs,
+    /// The CLAP plugin's id, without `clap:`.
+    plugin: String,
+    cache_dir: Option<PathBuf>,
+    json: bool,
+}
+
 /// Everything that can stop a command. Each message says what failed and on which file.
 #[derive(Debug, Error)]
 enum CliError {
@@ -366,6 +386,14 @@ enum CliError {
     NoCacheDir,
     #[error(transparent)]
     Scan(#[from] scan::UnsavedCatalogue),
+    #[error(
+        "there is no cache folder for the preset index: set DAWSOME_CACHE_HOME or pass --cache-dir"
+    )]
+    NoPresetDir,
+    #[error("no CLAP plugin {0} was found in the plugin folders")]
+    NoPlugin(String),
+    #[error("cannot write the preset index {}: {source}", .path.display())]
+    PresetIndex { path: PathBuf, source: io::Error },
     #[error("cannot start the render thread: {0}")]
     Thread(io::Error),
     #[error("--once: the player played on past the pattern's end, so the render is not one pass")]
@@ -445,11 +473,26 @@ fn main() -> ExitCode {
         Some(command) if command == "onsets" => {
             parse_onsets_args(args).and_then(|args| run_onsets(&args))
         }
+        Some(command) if command == "presets" => {
+            parse_presets_args(args).and_then(|args| run_presets(&args))
+        }
         Some(command) if command == "tempo" => {
             parse_tempo_args(args).and_then(|args| run_tempo(&args))
         }
         Some(command) if command == "scan" => {
             let mut args = args.peekable();
+            if args.next_if(|arg| arg == "--presets-child").is_some() {
+                return match presets::child_args(args) {
+                    Ok((file, only)) => {
+                        let code = dawsome_host_clap::presets::run_child(&file, &only);
+                        ExitCode::from(u8::try_from(code).unwrap_or(1))
+                    }
+                    Err(usage) => {
+                        eprintln!("dawsome: scan --presets-child {usage}");
+                        ExitCode::from(2)
+                    }
+                };
+            }
             if args.next_if(|arg| arg == "--child").is_some() {
                 return match (args.next(), args.next()) {
                     (Some(file), None) => {
@@ -1230,6 +1273,102 @@ fn run_scan(args: &ScanArgs) -> Result<(), CliError> {
     print_scan(&scanned);
     match scanned.unsaved {
         Some(unsaved) => Err(unsaved.into()),
+        None => Ok(()),
+    }
+}
+
+fn parse_presets_args(mut args: impl Iterator<Item = OsString>) -> Result<PresetsArgs, CliError> {
+    let mut plugins = PluginArgs::default();
+    let (mut plugin, mut cache_dir, mut json) = (None, None, false);
+    while let Some(arg) = args.next() {
+        if plugins.take(&arg, &mut args)? {
+            continue;
+        }
+        if arg == "--plugin" {
+            let value = args.next().ok_or_else(|| usage("--plugin needs clap:ID"))?;
+            let id = value
+                .to_str()
+                .and_then(|value| value.strip_prefix("clap:"))
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| {
+                    usage("--plugin takes clap:ID: only CLAP plugins list presets so far")
+                })?;
+            if plugin.replace(id.to_owned()).is_some() {
+                return Err(usage("--plugin was given twice"));
+            }
+        } else if arg == "--cache-dir" {
+            let dir = args
+                .next()
+                .ok_or_else(|| usage("--cache-dir needs a folder"))?;
+            if cache_dir.replace(PathBuf::from(dir)).is_some() {
+                return Err(usage("--cache-dir was given twice"));
+            }
+        } else if arg == "--json" {
+            json = true;
+        } else {
+            return Err(usage(&format!(
+                "unknown argument '{}'",
+                arg.to_string_lossy()
+            )));
+        }
+    }
+    let plugin = plugin.ok_or_else(|| usage("presets needs --plugin clap:ID"))?;
+    Ok(PresetsArgs {
+        plugins,
+        plugin,
+        cache_dir,
+        json,
+    })
+}
+
+/// Lists a CLAP plugin's presets: the catalogue finds its file (a scan when it lacks it), the
+/// file's preset index is read, or made by a child and saved, and the plugin's presets printed
+/// as `presets::list_text` draws them, or as JSON.
+fn run_presets(args: &PresetsArgs) -> Result<(), CliError> {
+    let setup = args.plugins.setup()?;
+    let wanted = std::collections::BTreeSet::from([(PluginFormat::Clap, args.plugin.clone())]);
+    let (catalogue, _) = setup.catalogue_for_plugins(&wanted);
+    let (record, _) = catalogue
+        .find(PluginFormat::Clap, &args.plugin)
+        .ok_or_else(|| CliError::NoPlugin(args.plugin.clone()))?;
+    let dir = match &args.cache_dir {
+        Some(dir) => dir.join("presets"),
+        None => presets::default_dir().ok_or(CliError::NoPresetDir)?,
+    };
+    let program = std::env::current_exe().map_err(CliError::OwnProgram)?;
+    let request = PresetRequest {
+        file: record.file.clone(),
+        dir,
+        child: ChildCommand {
+            program,
+            args: vec!["scan".into(), "--presets-child".into()],
+        },
+        limits: presets::LIMITS,
+    };
+    let opened = presets::open(&request, &mut |_| {});
+    let plugin = format!("clap:{}", args.plugin);
+    if args.json {
+        let index = &opened.index;
+        let list = serde_json::json!({
+            "plugin": plugin,
+            "file": index.file,
+            "status": index.status,
+            "reason": index.reason,
+            "skipped": index.skipped,
+            "failed": index.failed,
+            "errors": index.errors,
+            "more": index.more,
+            "presets": presets::rows(index, &plugin),
+        });
+        println!("{list}");
+    } else {
+        print!("{}", presets::list_text(&opened.index, &plugin));
+    }
+    match opened.unsaved {
+        Some(source) => Err(CliError::PresetIndex {
+            path: presets::index_file(&request.dir, &request.file),
+            source,
+        }),
         None => Ok(()),
     }
 }

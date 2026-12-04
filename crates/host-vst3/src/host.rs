@@ -241,6 +241,11 @@ impl Vst3Host {
         }
     }
 
+    /// The plugins it finds.
+    pub fn catalogue(&self) -> std::cell::Ref<'_, Catalogue> {
+        self.inner.catalogue.borrow()
+    }
+
     /// Replaces the catalogue (after a rescan). Running instances are not touched.
     pub fn set_catalogue(&self, catalogue: Catalogue) {
         *self.inner.catalogue.borrow_mut() = catalogue;

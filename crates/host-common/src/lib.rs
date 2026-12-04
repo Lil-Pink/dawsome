@@ -8,6 +8,8 @@
 //! - [`scan`]: the scan's parent half, one child process per plugin file; the child's half
 //!   (loading the file) is each host's own. [`PluginSetup`] says where plugins are looked for
 //!   and where the catalogue is kept.
+//! - [`presets`]: what the preset providers in a plugin file list, found by a child process as
+//!   the scan's are, and kept in the user's cache folder, one index per plugin file.
 //! - [`notes`]: the notes a plugin's audio half sends and their order, whatever event type the
 //!   format carries them in.
 //! - [`RenderPump`]: the hosts' main-thread work while a render plays.
@@ -34,6 +36,7 @@
 pub mod catalogue;
 mod child;
 pub mod notes;
+pub mod presets;
 mod pump;
 pub mod scan;
 mod setup;

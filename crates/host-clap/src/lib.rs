@@ -5,6 +5,9 @@
 //!   [`catalogue`], so a plugin that crashes while loading takes only its child down. Both are
 //!   `dawsome_host_common`'s, shared with the other plugin formats' hosts and re-exported here;
 //!   the child's half, loading a `.clap` file, is this crate's.
+//! - [`presets`]: the preset scan's child half, listing what a `.clap` file's preset providers
+//!   (CLAP's preset discovery) offer; the parent half and the index files are
+//!   `dawsome_host_common::presets`'.
 //! - [`ClapHost`]: creates plugin instances on the main thread (the UI thread, or the command
 //!   line's main thread while a render thread plays), runs their main-thread work, shows their
 //!   windows (X11 on Linux, Win32 on Windows), and gives the engine each instance's audio half as
@@ -26,6 +29,7 @@
 pub use dawsome_host_common::catalogue;
 mod handlers;
 mod host;
+pub mod presets;
 mod processor;
 pub mod scan;
 mod sizing;

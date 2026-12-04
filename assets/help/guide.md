@@ -294,13 +294,13 @@ says so at the top. Your changes still apply.
 A slice marker marks where a slice of the sound begins: a dashed line with a round handle at the
 top of the waveform. Press **M** to put one where you last clicked (or where Play is while it
 plays), or double-click the thin strip just under the time ruler, where the handles sit. Drag a handle to move its marker;
-right-click or double-click the handle to remove it. **Clear slice markers** removes them all.
+right-click or double-click the handle to remove it. **Clear all** on the Slices row removes them all.
 While **Snap to zero** is lit, a new marker moves to the nearest point where the wave rises
 through zero, so slices start cleanly; hold **Alt** to put it exactly where you point. Markers
 change nothing you hear: they wait for **Split at markers** in the Playlist.
 
 ## Playing slices from keys
-Once a sound has slice markers, **Slice to keys** on the slice markers' row turns its slices into
+Once a sound has slice markers, **Slice to keys** on the Slices row turns its slices into
 keys you can play: a new channel named "<sound> slices" plays the first slice on C5, the next on
 C#5, and so on up the keyboard (64 slices at most), and a new pattern of the same name plays them
 back in order, so it sounds like the sound did. Change the pattern's notes to replay the slices
@@ -397,6 +397,12 @@ lists your channels with the part each one plays, worked out from its instrument
 to leave it out, or pick another part from its menu; a channel Dawsome can't place says "pick a
 role". **Next** opens the Jam window, which stands over the Library so you still see the rack and
 the Playlist.
+
+On an empty rack, or when you tick **Use the genre's sounds**, the Jam brings its own band: drums,
+a bass, chords and a melody instrument that suit the genre, added to your rack. With **Genre's
+sounds** ticked in the Jam window, picking another genre swaps them for that genre's; a locked
+row, or one you switched to another instrument, keeps its sound. **Close** takes the band off the
+rack again if nothing was rolled on it.
 
 ![The Jam window: the genre, tempo, bars, key, swing and seed, the Roll button, and a row for each channel](jam.png)
 
@@ -552,11 +558,16 @@ grid has a stem for each note. Drag a stem up or down, or drag across several to
 Alt and drag to draw a ramp.
 
 ## The Notes menu
-Right-click the grid, or click **Notes** at the top, for Cut, Copy, Paste, Duplicate and Delete,
-and for these changes:
+Right-click the grid for Cut, Copy, Paste, Duplicate and Delete, and for these changes, which
+**Notes** at the top lists too:
 - **Quantize…** moves the notes toward a grid, as far as you choose, so they land on time. Its
   **Swing** slider (or **Triplet**) puts every second line of the grid late, for a shuffle you
   can see and edit.
+- **Chord…** turns each note into a chord with that note at the bottom (see below).
+- **Arpeggiate…** plays each chord as a run of notes, one after another (see below).
+- **Strum…** starts each chord's notes one after another, as a hand strums (see below).
+- **Up a scale step** and **Down a scale step** move the notes to the next note of the key: the
+  roll's **Scale**, or the key in Settings → Music. They are dim while neither is set.
 - **Chop at snap** cuts the notes at every snap line.
 - **Glue** joins touching notes of one key.
 - **Legato** makes each note last until the next one starts.
@@ -564,6 +575,39 @@ and for these changes:
 - **Humanize** moves the notes and their velocities a little at random, so they sound less stiff.
 
 These change the selected notes, or all of them when none is selected.
+
+## Chords from single notes, and arpeggios
+1. Draw single notes where the chords should go, or select some you have.
+2. Right-click, choose **Chord…**: the roll shows each note as a chord, the old notes faint.
+3. **In key** builds the chord from the notes of your key: the roll's **Scale**, or the key in
+   Settings → Music. **Shape** picks a fixed chord, such as Major or m7, in any key.
+4. **Inversion** and **Open** move notes up an octave for a different sound of the same chord.
+5. **Apply** writes the chords; one Undo takes them back. **Close** leaves the notes as they were.
+
+A note outside the key is left as it is, and the window says how many were. So is a chord that
+would land on a note hidden past the pattern's end.
+
+To play a chord as a run of notes instead of all at once:
+1. Select the chord, or leave nothing selected for every chord of the channel.
+2. Right-click, choose **Arpeggiate…**: the roll shows the run, the old notes faint.
+3. **Pattern** sets the order: up, down, both ways, the whole chord on each step, or **Random**
+   (**Reroll** for another order). **Rate** sets how fast the notes go, as a note value.
+4. **Gate** sets how long each note sounds; **Octaves** lets the run climb higher.
+5. **Apply** writes the run; one Undo takes it back. The run ends where the chord ended: an
+   arpeggio lasts as long as the chord is held, and the window says when a chord is too short
+   for the rate to play each of its notes.
+
+To strum a chord:
+1. Select the chords, or leave nothing selected for every chord of the channel.
+2. Right-click, choose **Strum…**: the roll shows the notes starting one after another.
+3. **Direction** sets the order: low to high, high to low, or **Alternate** between chords.
+4. **Delay** sets how far apart the notes start; **Curve** makes the strum speed up or slow
+   down. **Keep ends** keeps every note ending where it did.
+5. **Apply** writes the strum; one Undo takes it back.
+
+A lone note, or notes of no length, are left as they are. The Strum window counts the notes it
+left where they were and any two it merged onto one key. With nothing selected, the helpers
+work on the notes inside the pattern, and none makes the pattern longer.
 
 ## Hearing the roll
 - **Play**, the triangle right of the **Notes** menu, plays what the roll holds: this channel's
@@ -787,6 +831,19 @@ menu: **Plugin window…** opens the plugin's own window too, and **Parameters�
 any plugin (an effect's right-click menu in the mixer has it). Drag a setting's slider to change
 it (hold Shift to go finer), double-click it for its default, and right-click it to automate it. A
 plugin that crashes can't take Dawsome down with it, and its settings are saved in your project.
+
+**Presets…** in the same menus opens that window on its **Presets** page (the switch at its top
+moves between Parameters and Presets): the plugin's own presets in a list, by category. Type in
+the filter box to narrow it by name, category, maker or tag (Esc clears it). Click a preset to
+load it; Up and Down load the next one and the one before. Each load is one undo step, so Ctrl+Z
+goes back one preset at a time. The preset loaded last is marked. Some plugins load a preset only
+while audio plays: the page then says it has not loaded yet, and it does when you next play.
+While you type a filter, the footer counts what it keeps ("12 of 637 presets").
+
+A VST3 plugin's presets are its `.vstpreset` files. On Linux, put them in
+`~/.vst3/presets/<maker>/<plugin name>/` (subfolders become categories); on Windows, in
+`Documents\VST3 Presets\<maker>\<plugin name>\`. A plugin with none says where its folder is.
+A file that is broken or made for another plugin is refused, and nothing changes.
 
 VST is a registered trademark of Steinberg Media Technologies GmbH.
 

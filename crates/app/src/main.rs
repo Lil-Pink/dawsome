@@ -28,6 +28,7 @@ mod focus_guard;
 mod former_folders;
 mod headless;
 mod help;
+mod jam_sounds;
 mod keys;
 mod links;
 mod live_input;
@@ -75,6 +76,11 @@ use session::Session;
 /// The flag a plugin scan child of this app is started with; the file to describe follows.
 const SCAN_CHILD: &str = "--scan-child";
 
+/// The flag a preset scan child of this app is started with; the `.clap` file whose presets to
+/// list follows, after the preset files it is asked for alone, if any (what `dawsome scan
+/// --presets-child` does).
+pub(crate) const PRESET_SCAN_CHILD: &str = "--preset-scan-child";
+
 /// The flag, given alone, that prints the instrument sets and shipped folders of sounds the
 /// Library finds where a desktop run looks for them, and opens no window: a headless check of
 /// an install. It only reads.
@@ -117,6 +123,30 @@ fn plugin_setup(flags: &PluginFlags) -> Option<PluginSetup> {
     )
 }
 
+/// Where the app keeps plugin preset indexes (`presets` under `--cache-dir`, else in the cache
+/// folder), with this app as the child that makes them.
+fn preset_setup(cache_dir: Option<&std::path::Path>) -> Option<app::PresetSetup> {
+    let dir = match cache_dir {
+        Some(dir) => dir.join("presets"),
+        None => dawsome_host_common::presets::default_dir()?,
+    };
+    let child = ChildCommand {
+        program: std::env::current_exe().ok()?,
+        args: vec![PRESET_SCAN_CHILD.into()],
+    };
+    Some(app::PresetSetup { dir, child })
+}
+
+/// The folders VST3 preset files are listed from: those `--vst3-preset-path` gave, else the
+/// system's standard ones.
+pub(crate) fn vst3_preset_folders(given: &[PathBuf]) -> Vec<PathBuf> {
+    if given.is_empty() {
+        dawsome_host_vst3::presets::standard_folders()
+    } else {
+        given.to_vec()
+    }
+}
+
 /// A scan child's work on `file`, as its format's host loads it (what `dawsome scan --child`
 /// does): the exit code.
 fn scan_child(file: &std::path::Path) -> i32 {
@@ -150,6 +180,16 @@ fn main() -> ExitCode {
         if flag == SCAN_CHILD {
             return ExitCode::from(u8::try_from(scan_child(file.as_ref())).unwrap_or(1));
         }
+    }
+    if raw.first().is_some_and(|flag| flag == PRESET_SCAN_CHILD) {
+        let code = match dawsome_host_common::presets::child_args(raw.drain(1..)) {
+            Ok((file, only)) => dawsome_host_clap::presets::run_child(&file, &only),
+            Err(usage) => {
+                eprintln!("dawsome-app: {PRESET_SCAN_CHILD} {usage}");
+                2
+            }
+        };
+        return ExitCode::from(u8::try_from(code).unwrap_or(1));
     }
     if raw == [VERSION] {
         println!("dawsome-app {}", env!("CARGO_PKG_VERSION"));
@@ -213,6 +253,10 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let chord_window = args::take_chord_window(&mut raw);
+    let arpeggiate_window = args::take_arpeggiate_window(&mut raw);
+    let strum_window = args::take_strum_window(&mut raw);
+    let notes_menu = args::take_notes_menu(&mut raw);
     let library_preview = match args::take_library_preview(&mut raw) {
         Ok(preview) => preview,
         Err(error) => {
@@ -381,6 +425,7 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     let lists_params = args.script.open_plugin.is_some() || args.script.open_params.is_some();
+    let opens_params = lists_params || args.script.open_presets.is_some();
     if args.script.dump_params.is_some() && !lists_params {
         eprintln!(
             "dawsome-app: --dump-params writes the window --open-plugin or --open-params \
@@ -405,8 +450,11 @@ fn main() -> ExitCode {
             && !matches!(shown, Some(args::Shown::Help(_)))
         {
             Some("--screenshot-window help needs the window --show help opens")
-        } else if window == headless::ShotWindow::Params && !lists_params {
-            Some("--screenshot-window params needs the window --open-plugin or --open-params opens")
+        } else if window == headless::ShotWindow::Params && !opens_params {
+            Some(
+                "--screenshot-window params needs the window --open-plugin, --open-params or \
+                 --open-presets opens",
+            )
         } else if window == headless::ShotWindow::Jam
             && shown != Some(args::Shown::Jam { window: true })
         {
@@ -490,6 +538,8 @@ fn main() -> ExitCode {
         args.stream_threshold,
         args.cache_dir.clone(),
     );
+    host.presets = preset_setup(args.cache_dir.as_deref());
+    host.vst3_presets = vst3_preset_folders(&args.vst3_presets);
     host.browser_root = args.browser_root.clone();
     if let Some(names) = args.midi_ports.clone() {
         if midi_monitor.is_some() {
@@ -676,6 +726,15 @@ fn main() -> ExitCode {
                 app.preview_set_at_start(sfz);
             }
             let shown = shown.map_or_else(Task::none, |shown| app.show_at_start(shown));
+            if chord_window {
+                app.show_chord_at_start();
+            }
+            if arpeggiate_window {
+                app.show_arpeggiate_at_start();
+            }
+            if strum_window {
+                app.show_strum_at_start();
+            }
             if let Some(page) = settings_page {
                 app.show_settings_page(page);
             }
@@ -704,6 +763,13 @@ fn main() -> ExitCode {
                 Some(owner) => app.open_params_at_start(owner),
                 None => Task::none(),
             };
+            let presets = match script.open_presets {
+                Some(owner) => app.open_presets_at_start(owner, script.preset_filter.clone()),
+                None => Task::none(),
+            };
+            if let Some(pick) = script.load_preset.clone() {
+                app.load_preset_at_start(pick);
+            }
             let editor = match sample_editor {
                 Some(editor) => app.open_sample_editor_at_start(editor),
                 None => Task::none(),
@@ -756,8 +822,21 @@ fn main() -> ExitCode {
             // --open-params, --open-sample-editor, --pop-out and the saved layout's popped
             // panels opened, after the main window.
             let instrument = app.sync_pop_outs();
+            // The notes menu once the pop-out windows are open: opened before them, a
+            // popped-out roll's window never drew its first frame for the shot.
+            let menu = if notes_menu {
+                Task::done(app::Message::Roll(ui::roll::RollMessage::MenuButton))
+            } else {
+                Task::none()
+            };
             let mut start = Some(Task::batch([
-                task, extra, shown, params, editor, instrument,
+                task,
+                extra,
+                shown,
+                params,
+                presets,
+                editor,
+                instrument.chain(menu),
             ]));
             let start = open.then(move |_| start.take().unwrap_or_else(Task::none));
             (app, start)

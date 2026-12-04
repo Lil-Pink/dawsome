@@ -1,0 +1,116 @@
+{
+  "_note": "The genre's sounds: per genre (its id, as `dawsome jam --genre` takes it) the shipped instrument set, by folder name, that plays its drums, bass, chords and melody, and the keys each drum voice plays on a shipped drum set (kick, snare, clap, closed_hat, open_hat, perc; null: none). The genre's own drum set is always mapped; another set is mapped where the genre improves on the kit's map. _why: one line per choice. Checked by jam_sounds.rs's tests.",
+  "genres": {
+    "lofi": {
+      "drums": "drums-acoustic",
+      "bass": "bass-electric",
+      "chords": "ep-dreamy",
+      "melody": "guitar-acoustic",
+      "drum_maps": {
+        "drums-acoustic": {"kick": 36, "snare": 38, "clap": null, "closed_hat": 42, "open_hat": 46, "perc": 37}
+      },
+      "_why": {
+        "drums": "a real kit for the dusty, played feel; the kit's own keys (lo-fi plays no clap or perc)",
+        "bass": "a round finger bass under soft keys",
+        "chords": "the soft, wobbling electric piano lo-fi is known for",
+        "melody": "a plucked acoustic guitar lick, gentle over the keys"
+      }
+    },
+    "boombap": {
+      "drums": "drums-acoustic",
+      "bass": "bass-guitar",
+      "chords": "upright-knight",
+      "melody": "strings",
+      "drum_maps": {
+        "drums-acoustic": {"kick": 36, "snare": 38, "clap": 40, "closed_hat": 42, "open_hat": 46, "perc": 37},
+        "drums-electronic": {"kick": 28, "snare": 41, "clap": 39, "closed_hat": 56, "open_hat": 46, "perc": null}
+      },
+      "_why": {
+        "drums": "a real kit as a sampled break; the rimshot (40) stands in for the clap, a crack on the backbeat",
+        "bass": "a punchy picked bass guitar",
+        "chords": "a dusty upright piano, as soul samples have",
+        "melody": "a held string line, the sampled-soul colour"
+      }
+    },
+    "trap": {
+      "drums": "drums-electronic",
+      "bass": "bass-808-c1",
+      "chords": "pad-warm-c3",
+      "melody": "mallets",
+      "drum_maps": {
+        "drums-electronic": {"kick": 24, "snare": 38, "clap": 39, "closed_hat": 44, "open_hat": 46, "perc": null},
+        "drums-acoustic": {"kick": 36, "snare": 38, "clap": 40, "closed_hat": 42, "open_hat": 46, "perc": 37}
+      },
+      "_why": {
+        "drums": "bd_808 (24, 20 dB down by 80 ms) sits under the 808; sn_dolf; sn_dub (39, the brightest snare) as the clap; hat_gem (44, short and bright, loud enough for rolls); hat_gump (46, the longest hat) open",
+        "bass": "the low 808, the genre's bass",
+        "chords": "a dark warm pad that leaves the 808 room",
+        "melody": "a marimba for the bell line over the pad"
+      }
+    },
+    "drill": {
+      "drums": "drums-electronic",
+      "bass": "bass-808-c2",
+      "chords": "piano",
+      "melody": "pad-choir",
+      "drum_maps": {
+        "drums-electronic": {"kick": 34, "snare": 41, "clap": 39, "closed_hat": 44, "open_hat": 46, "perc": null},
+        "drums-acoustic": {"kick": 36, "snare": 38, "clap": 40, "closed_hat": 42, "open_hat": 46, "perc": 37}
+      },
+      "_why": {
+        "drums": "bd_sone (34, 20 dB down by 90 ms, about 50 Hz): short, so the sliding 808 carries the low end; sn_zome (41) the thickest snare; sn_dub as the clap; hat_gem; hat_gump open",
+        "bass": "the higher 808, for melodic slides",
+        "chords": "a dark upright piano",
+        "melody": "an eerie held choir line"
+      }
+    },
+    "house": {
+      "drums": "drums-electronic",
+      "bass": "bass-synth",
+      "chords": "organ",
+      "melody": "pluck-c4",
+      "drum_maps": {
+        "drums-electronic": {"kick": 30, "snare": 40, "clap": 39, "closed_hat": 42, "open_hat": 46, "perc": null},
+        "drums-acoustic": {"kick": 36, "snare": 38, "clap": 40, "closed_hat": 42, "open_hat": 46, "perc": 37}
+      },
+      "_why": {
+        "drums": "bd_haus (30), the set's house kick; sn_generic (40) a longer noisy snare; sn_dub as the clap; hat_cab (42, 80 ms) tight; hat_gump open on the off-beats",
+        "bass": "a classic synth bass",
+        "chords": "drawbar organ stabs, a house staple",
+        "melody": "a bright pluck"
+      }
+    },
+    "phonk": {
+      "drums": "drums-electronic",
+      "bass": "bass-808-c1",
+      "chords": "pad-sweep",
+      "melody": "lead-c4",
+      "drum_maps": {
+        "drums-electronic": {"kick": 24, "snare": 38, "clap": 39, "closed_hat": 44, "open_hat": 46, "perc": 50},
+        "drums-acoustic": {"kick": 36, "snare": 38, "clap": 40, "closed_hat": 42, "open_hat": 46, "perc": 53}
+      },
+      "_why": {
+        "drums": "the 808 kick phonk is built on; sn_dolf; sn_dub as the clap; hat_gem; hat_gump open; hat_metal (50, the most metallic and loudest hat) stands in for the cowbell (53, the ride bell, on the acoustic set)",
+        "bass": "the low 808",
+        "chords": "a dark sweeping pad",
+        "melody": "a synth lead"
+      }
+    },
+    "afrobeats": {
+      "drums": "drums-acoustic",
+      "bass": "bass-synth-c2",
+      "chords": "ep",
+      "melody": "guitar-electric",
+      "drum_maps": {
+        "drums-acoustic": {"kick": 36, "snare": 38, "clap": 40, "closed_hat": 44, "open_hat": 46, "perc": 48},
+        "drums-electronic": {"kick": 28, "snare": 38, "clap": 39, "closed_hat": 56, "open_hat": 46, "perc": 50}
+      },
+      "_why": {
+        "drums": "a real kit: the rimshot (40) as the clap, the pedal hat's chik (44) as the shaker, the high tom (48) as the conga",
+        "bass": "a round synth bass",
+        "chords": "the bright electric piano of afro-pop",
+        "melody": "a clean electric guitar lick, as highlife plays"
+      }
+    }
+  }
+}

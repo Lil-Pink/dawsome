@@ -61,10 +61,18 @@ pub fn overlay<'a>(content: Element<'a, Message>) -> Element<'a, Message> {
     opaque(container(boxed(content)).center(Fill).style(style::scrim))
 }
 
-/// As [`overlay`], without dimming the window: for a dialog whose effect shows behind it, as
-/// the Quantize dialog's preview shows in the piano roll. Clicks still stop at it.
-pub fn overlay_undimmed<'a>(content: Element<'a, Message>) -> Element<'a, Message> {
-    opaque(container(boxed(content)).center(Fill))
+/// A helper window (Quantize, Chord, Arpeggiate) in a dialog's box, over the piano roll this
+/// stands in: at the roll's right under its strip, else centred ([`crate::ui::beside_roll`]).
+/// Clicks stop at it everywhere in its window. Its content scrolls, under the File menu's thin
+/// bar, in a window shorter than it: the roll's own window at its least is 224 px, and there the
+/// rows were squeezed to nothing, Apply and Close out of reach.
+pub fn beside_roll<'a>(content: Element<'a, Message>) -> Element<'a, Message> {
+    let content = scrollable(content)
+        .width(Fill)
+        .direction(scrollable::Direction::Vertical(
+            scrollable::Scrollbar::new().width(4).scroller_width(4),
+        ));
+    crate::ui::beside_roll::view(boxed(content.into()))
 }
 
 /// A dialog's box: its width, margin and face.
@@ -281,8 +289,11 @@ pub struct ExportForm<'a> {
     pub error: Option<&'a str>,
 }
 
+/// The width of a dialog row's label.
+const FIELD_LABEL_WIDTH: f32 = 110.0;
+
 fn field<'a>(label: &'a str, value: Element<'a, Message>) -> Element<'a, Message> {
-    row![text(label).size(size::BODY).width(110), value]
+    row![text(label).size(size::BODY).width(FIELD_LABEL_WIDTH), value]
         .spacing(8)
         .align_y(Center)
         .into()
@@ -522,6 +533,336 @@ pub fn quantize<'a>(
     .spacing(10)
     .into()
 }
+
+/// The Chord window: in the key or a shape, the stack's or the shape's list, the inversion (0
+/// to the chord's notes less 1), close or open voicing, the line its preview gives, Apply and
+/// Close. Without a key or scale to stack in (`keyed` false) In key is dim and the shapes show.
+pub fn chord<'a>(
+    form: &crate::ui::roll::ChordForm,
+    keyed: bool,
+    line: Option<crate::ui::roll::ChordLine>,
+) -> Element<'a, Message> {
+    use dawsome_engine::notes::{Shape, Stack};
+
+    use crate::ui::hint::ChordPart;
+    use crate::ui::roll::ChordMessage;
+    let send = Message::Chord;
+    let in_key = form.in_key && keyed;
+    let choice = |label: &'a str, lit: bool, message: Option<ChordMessage>| {
+        button(text(label).size(size::LABEL))
+            .padding([5, 8])
+            .style(style::tool_button(lit))
+            .on_press_maybe(message.map(send))
+    };
+    let kind = row![
+        choice("In key", in_key, keyed.then_some(ChordMessage::InKey(true))),
+        choice("Shape", !in_key, Some(ChordMessage::InKey(false))),
+    ]
+    .spacing(2);
+    let list: Element<'a, Message> = if in_key {
+        pick_list(Stack::ALL, Some(form.stack), move |stack| {
+            send(ChordMessage::Stack(stack))
+        })
+        .text_size(size::BODY)
+        .padding([4, 8])
+        .into()
+    } else {
+        pick_list(Shape::ALL, Some(form.shape), move |shape| {
+            send(ChordMessage::Shape(shape))
+        })
+        .text_size(size::BODY)
+        .padding([4, 8])
+        .into()
+    };
+    let chord = form.chord(keyed);
+    let inversions = (0..chord.kind.notes()).filter_map(|n| u8::try_from(n).ok());
+    let inversion = row(inversions.map(|n| {
+        choice(
+            INVERSION_WORDS[usize::from(n).min(INVERSION_WORDS.len() - 1)],
+            chord.inversion == n,
+            Some(ChordMessage::Inversion(n)),
+        )
+        .into()
+    }))
+    .spacing(2);
+    let voicing = row![
+        choice("Close", !form.open, Some(ChordMessage::Voicing(false))),
+        choice("Open", form.open, Some(ChordMessage::Voicing(true))),
+    ]
+    .spacing(2);
+    let refused = line.is_some_and(|line| line.refused.is_some());
+    let line = line.map(|line| {
+        let color = if line.warns() {
+            style::WARNING
+        } else {
+            style::palette().text_secondary
+        };
+        text(line.to_string()).size(size::LABEL).color(color)
+    });
+    column![
+        text("Chord").size(size::TITLE),
+        field("Type", hover_area(kind, Hover::Chord(ChordPart::Kind))),
+        field(
+            if in_key { "Stack" } else { "Shape" },
+            hover_area(list, Hover::Chord(ChordPart::Chord))
+        ),
+        field(
+            "Inversion",
+            hover_area(inversion, Hover::Chord(ChordPart::Inversion))
+        ),
+        field(
+            "Voicing",
+            hover_area(voicing, Hover::Chord(ChordPart::Voicing))
+        ),
+    ]
+    .push(line)
+    .push(actions(vec![
+        hover_area(
+            action("Apply", (!refused).then_some(send(ChordMessage::Apply))),
+            Hover::Chord(ChordPart::Apply),
+        ),
+        action("Close", Some(send(ChordMessage::Close))),
+    ]))
+    .spacing(10)
+    .into()
+}
+
+/// The Arpeggiate window: the pattern (with Reroll while it is Random), the rate's note values,
+/// the gate's slider and readout, the octaves (dim for the Chord pattern, which they do not
+/// change), the line its preview gives, Apply and Close.
+pub fn arpeggiate<'a>(
+    form: &dawsome_engine::notes::Arpeggio,
+    line: Option<crate::ui::roll::ArpLine>,
+) -> Element<'a, Message> {
+    use dawsome_engine::notes::{ArpPattern, ArpRate, GATE_RANGE, OCTAVE_RANGE};
+
+    use crate::ui::hint::ArpPart;
+    use crate::ui::roll::ArpMessage;
+    let send = Message::Arpeggiate;
+    let choice = |label: &'a str, lit: bool, message: Option<ArpMessage>| {
+        button(text(label).size(size::LABEL))
+            .padding([5, 8])
+            .style(style::tool_button(lit))
+            .on_press_maybe(message.map(send))
+    };
+    let random = form.pattern == ArpPattern::Random;
+    let pattern = row![
+        pick_list(ArpPattern::ALL, Some(form.pattern), move |pattern| {
+            send(ArpMessage::Pattern(pattern))
+        })
+        .text_size(size::BODY)
+        .padding([4, 8])
+    ]
+    .push(random.then(|| {
+        hover_area(
+            choice("Reroll", false, Some(ArpMessage::Reroll)),
+            Hover::Arpeggiate(ArpPart::Reroll),
+        )
+    }))
+    .spacing(8)
+    .align_y(Center);
+    let rate = row(ArpRate::ALL
+        .map(|rate| choice(rate.name(), form.rate == rate, Some(ArpMessage::Rate(rate))).into()))
+    .spacing(2);
+    let gate = row![
+        slider(GATE_RANGE, form.gate, move |value| send(ArpMessage::Gate(
+            value
+        )))
+        .step(1u8)
+        .width(200),
+        container(text(strength_words(form.gate)).size(size::BODY))
+            .width(strength_width())
+            .align_x(Horizontal::Right),
+    ]
+    .spacing(10)
+    .align_y(Center);
+    let climbs = form.pattern != ArpPattern::Chord;
+    let octaves = row(OCTAVE_RANGE.map(|n| {
+        choice(
+            OCTAVE_WORDS[usize::from(n - 1).min(OCTAVE_WORDS.len() - 1)],
+            form.octaves == n,
+            climbs.then_some(ArpMessage::Octaves(n)),
+        )
+        .into()
+    }))
+    .spacing(2);
+    let refused = line.is_some_and(|line| line.refused.is_some());
+    let line = line.map(|line| {
+        let color = if line.warns() {
+            style::WARNING
+        } else {
+            style::palette().text_secondary
+        };
+        // Never wider than the gate's row (`arp_short_notice_fits_the_gate_row`), so it neither
+        // widens the window nor is cut at its least size.
+        let short = line.short_words().map(|words| {
+            text(words)
+                .size(size::LABEL)
+                .color(style::palette().text_secondary)
+        });
+        column![text(line.to_string()).size(size::LABEL).color(color)]
+            .push(short)
+            .spacing(2)
+    });
+    column![
+        text("Arpeggiate").size(size::TITLE),
+        field(
+            "Pattern",
+            hover_area(pattern, Hover::Arpeggiate(ArpPart::Pattern))
+        ),
+        field("Rate", hover_area(rate, Hover::Arpeggiate(ArpPart::Rate))),
+        field("Gate", hover_area(gate, Hover::Arpeggiate(ArpPart::Gate))),
+        field(
+            "Octaves",
+            hover_area(octaves, Hover::Arpeggiate(ArpPart::Octaves))
+        ),
+    ]
+    .push(line)
+    .push(actions(vec![
+        hover_area(
+            action("Apply", (!refused).then_some(send(ArpMessage::Apply))),
+            Hover::Arpeggiate(ArpPart::Apply),
+        ),
+        action("Close", Some(send(ArpMessage::Close))),
+    ]))
+    .spacing(10)
+    .into()
+}
+
+/// The Strum window: the direction's three buttons, the delay's slider with its ticks and `ms`
+/// (its milliseconds at the song's tempo), the curve's slider with its value and Reset (lit at
+/// 0, which it sets), Keep ends (lit while on), the line its preview gives, Apply and Close.
+pub fn strum<'a>(
+    form: &dawsome_engine::notes::Strum,
+    ms: u64,
+    line: Option<crate::ui::roll::StrumLine>,
+) -> Element<'a, Message> {
+    use dawsome_engine::notes::{StrumDirection, CURVE_RANGE, DELAY_RANGE};
+
+    use crate::ui::hint::StrumPart;
+    use crate::ui::roll::StrumMessage;
+    let send = Message::Strum;
+    let choice = |label: &'a str, lit: bool, message: StrumMessage| {
+        button(text(label).size(size::LABEL))
+            .padding([5, 8])
+            .style(style::tool_button(lit))
+            .on_press(send(message))
+    };
+    let direction = row(StrumDirection::ALL.map(|direction| {
+        choice(
+            direction.name(),
+            form.direction == direction,
+            StrumMessage::Direction(direction),
+        )
+        .into()
+    }))
+    .spacing(2);
+    let delay = row![
+        slider(DELAY_RANGE, form.delay, move |value| send(
+            StrumMessage::Delay(value)
+        ))
+        .step(1u8)
+        .width(160),
+        container(text(delay_words(form.delay, ms)).size(size::BODY))
+            .width(delay_width())
+            .align_x(Horizontal::Right),
+    ]
+    .spacing(10)
+    .align_y(Center);
+    let curve = row![
+        // A slider of i16: iced's takes a type a u8 converts into, which i8 is not.
+        slider(
+            i16::from(*CURVE_RANGE.start())..=i16::from(*CURVE_RANGE.end()),
+            i16::from(form.curve),
+            move |value| send(StrumMessage::Curve(i8::try_from(value).unwrap_or(0)))
+        )
+        .step(1i16)
+        .width(160),
+        text(curve_words(form.curve))
+            .size(size::BODY)
+            .width(curve_width())
+            .align_x(Horizontal::Right),
+        choice("Reset", form.curve == 0, StrumMessage::Curve(0)),
+    ]
+    .spacing(10)
+    .align_y(Center);
+    let ends = choice(
+        "Keep ends",
+        form.keep_ends,
+        StrumMessage::KeepEnds(!form.keep_ends),
+    );
+    let refused = line.is_some_and(|line| line.refused.is_some());
+    let line = line.map(|line| {
+        let color = if line.warns() {
+            style::WARNING
+        } else {
+            style::palette().text_secondary
+        };
+        text(strum_line_words(line)).size(size::LABEL).color(color)
+    });
+    column![
+        text("Strum").size(size::TITLE),
+        field(
+            "Direction",
+            hover_area(direction, Hover::Strum(StrumPart::Direction))
+        ),
+        field("Delay", hover_area(delay, Hover::Strum(StrumPart::Delay))),
+        field("Curve", hover_area(curve, Hover::Strum(StrumPart::Curve))),
+        field("Ends", hover_area(ends, Hover::Strum(StrumPart::KeepEnds))),
+    ]
+    .push(line)
+    .push(actions(vec![
+        hover_area(
+            action("Apply", (!refused).then_some(send(StrumMessage::Apply))),
+            Hover::Strum(StrumPart::Apply),
+        ),
+        action("Close", Some(send(StrumMessage::Close))),
+    ]))
+    .spacing(10)
+    .into()
+}
+
+/// The Strum window's line as it shows: cut with an ellipsis to the delay's row (its label,
+/// slider and readout), so its counts never widen the window.
+pub(crate) fn strum_line_words(line: crate::ui::roll::StrumLine) -> String {
+    let room = FIELD_LABEL_WIDTH + 8.0 + 160.0 + 10.0 + delay_width();
+    crate::ui::text_fit::fit_width(&line.to_string(), room, size::LABEL)
+        .map(std::borrow::Cow::into_owned)
+        .unwrap_or_default()
+}
+
+/// The Strum window's delay readout: "4 ticks · 21 ms" ("1 tick" alone in the singular).
+pub fn delay_words(delay: u8, ms: u64) -> String {
+    let ticks = if delay == 1 { "tick" } else { "ticks" };
+    format!("{delay} {ticks} \u{b7} {ms} ms")
+}
+
+/// The room the delay readout keeps: its widest at any tempo the song takes (48 ticks, four
+/// digits of milliseconds), so the row stays put as the slider moves.
+fn delay_width() -> f32 {
+    static WIDTH: OnceLock<f32> = OnceLock::new();
+    *WIDTH.get_or_init(|| widest([delay_words(48, 8888)], size::BODY))
+}
+
+/// The Strum window's curve readout: its value, signed ("+50", "\u{2212}50", "0").
+fn curve_words(curve: i8) -> String {
+    match curve {
+        0 => "0".to_owned(),
+        c if c > 0 => format!("+{c}"),
+        c => format!("\u{2212}{}", c.unsigned_abs()),
+    }
+}
+
+fn curve_width() -> f32 {
+    static WIDTH: OnceLock<f32> = OnceLock::new();
+    *WIDTH.get_or_init(|| widest((-100..=100i8).map(curve_words), size::BODY))
+}
+
+/// The Arpeggiate window's octave buttons' words.
+const OCTAVE_WORDS: [&str; 4] = ["1", "2", "3", "4"];
+
+/// The Chord window's inversion buttons' words: the root lowest, then each inversion.
+const INVERSION_WORDS: [&str; 4] = ["Root", "1st", "2nd", "3rd"];
 
 /// What the File menu lists.
 pub struct FileMenu<'k> {
@@ -1083,6 +1424,28 @@ pub fn record_menu<'a>(menu: RecordMenu) -> Element<'a, Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The Arpeggiate window's short-chord line at its widest (20000 chords: more chords than
+    // that would put in more notes than the cap, and a refused preview counts none) fits the
+    // gate's row, its label, slider and readout, the narrowest of the window's rows it sits
+    // under, so the line never sets the window's width.
+    #[test]
+    fn arp_short_notice_fits_the_gate_row() {
+        let line = crate::ui::roll::ArpLine {
+            chords: dawsome_engine::notes::HELPER_CAP,
+            left: 0,
+            short: dawsome_engine::notes::HELPER_CAP,
+            refused: None,
+        };
+        let words = line.short_words().expect("short");
+        assert_eq!(words, "20000 chords too short for this rate");
+        let gate_row = FIELD_LABEL_WIDTH + 200.0 + 10.0 + strength_width();
+        assert!(
+            widest([&words], size::LABEL) <= gate_row,
+            "{} > {gate_row}",
+            widest([&words], size::LABEL)
+        );
+    }
 
     fn report(integrated: Option<f64>, mp3: bool, non_finite_samples: u64) -> ExportReport {
         ExportReport {

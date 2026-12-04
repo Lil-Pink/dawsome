@@ -11,11 +11,17 @@
 //! - then each channel in the request's order (rack order), each bar left to right;
 //! - drums: the voices kick, snare, clap, closed hat, open hat, perc, a voice the channel's map
 //!   lacks drawing nothing; each voice's [`Part`]s in order, each [`Hit`] in its list's order:
-//!   its chance or its drop, then (when it plays) its velocity jitter;
-//! - chords and bass: their parts per bar, as a drum voice's;
+//!   its chance or its drop, then (when it plays) its velocity jitter; a variant with a cycle
+//!   ([`Variant::cycle_bars`]) draws so on its cycle's bars only, a later bar playing the hits
+//!   its cycle's bar drew again with no draw (a last-bar part still draws on the last bar);
+//! - chords and bass: their parts per bar, as a drum voice's; a bass variant that follows the
+//!   kick ([`FollowKick`]) first draws its slots: for each bar of its cycle, each step 0 to 15,
+//!   its octave-down chance, its next-degree chance when that missed, its velocity jitter;
 //! - melody per bar: the count, the rest-light chance, the starts (a repeat drawn again), the
 //!   late steps in start order; then per note in time order its pitch move (none for the
-//!   channel's first note) and its velocity.
+//!   channel's first note) and its velocity;
+//! - last, with no draw: each bass that follows the kick and was not kept from a roll before is
+//!   laid on the kick the pattern holds ([`write_keeping`]).
 //!
 //! No draw is made for a value the table fixes. Every velocity is held to 0.30..1.00 after its
 //! jitter: some genres' bases jitter below 0.30 otherwise.
@@ -350,6 +356,35 @@ pub struct Variant {
     pub note: String,
     /// Drawn in order each bar.
     pub parts: Vec<Part>,
+    /// The bars its hits are drawn on; a later bar plays the hits of bar `bar % cycle_bars`
+    /// again, velocities and all, with no draw, and a last-bar part still draws on the last
+    /// bar: a groove that loops and turns at the end. `None`: every bar draws.
+    pub cycle_bars: Option<u8>,
+    /// A bass's: when the pattern has a kick, the bass is laid on it instead of `parts`.
+    pub follow_kick: Option<FollowKick>,
+}
+
+/// A bass laid on the kick: a note on each kick, held to the next kick in its bar or to the
+/// bar's end, at most `max_length` steps; the bar's first note is the chord's root, each later
+/// one the pitch its step's slot drew. Why: an 808 is the kick's own note, and one drawn apart
+/// from the kick started where no kick was and rang through the kicks that came.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FollowKick {
+    /// The bars of slots drawn, bar `bar % cycle_bars` reading its own: the bass loops with a
+    /// kick of the same cycle.
+    pub cycle_bars: u8,
+    /// The bar's first note's velocity, in hundredths, before its jitter.
+    pub base: u8,
+    /// Every later note's.
+    pub later_base: u8,
+    /// How far below its base a note's velocity may fall: `jitter(this)` hundredths, at least 1.
+    pub jitter: u8,
+    /// The chance a later note drops an octave; `None`: no draw.
+    pub octave_down: Option<u8>,
+    /// The chance a later note that did not drop plays the next degree; `None`: no draw.
+    pub next_degree: Option<u8>,
+    /// The longest note, in steps.
+    pub max_length: u8,
 }
 
 impl GenreTable {
@@ -653,14 +688,7 @@ impl JamPattern {
         let end = i64::from(self.bars) * bar;
         let was = i64::from(previous.bars) * bar;
         for part in &mut self.parts {
-            if !keep.contains(&part.channel) {
-                continue;
-            }
-            let Some(kept) = previous
-                .parts
-                .iter()
-                .find(|kept| kept.channel == part.channel)
-            else {
+            let Some(kept) = kept_part(previous, keep, part.channel) else {
                 continue;
             };
             part.role = kept.role;
@@ -724,6 +752,39 @@ impl JamPattern {
         part.dropped = dropped;
         self
     }
+}
+
+impl JamPattern {
+    /// The kick a bass follows: the ticks of the first drums part whose map has a kick, its
+    /// notes on that key; none when no part has one.
+    fn kick_ticks(&self) -> Vec<Ticks> {
+        self.parts
+            .iter()
+            .find_map(|part| match part.role {
+                Role::Drums(map) => map.kick.map(|kick| {
+                    part.notes
+                        .iter()
+                        .filter(|note| note.key == kick)
+                        .map(|note| note.tick)
+                        .collect()
+                }),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+}
+
+/// The part `previous` holds for `channel` when `keep` keeps it: what [`JamPattern::keeping`]
+/// puts back.
+fn kept_part<'a>(
+    previous: &'a JamPattern,
+    keep: &[ChannelId],
+    channel: ChannelId,
+) -> Option<&'a JamPart> {
+    if !keep.contains(&channel) {
+        return None;
+    }
+    previous.parts.iter().find(|part| part.channel == channel)
 }
 
 /// `notes` from a pattern `was` ticks long, repeated from its start to fill `end` ticks and cut
@@ -952,6 +1013,131 @@ fn play_parts(rng: &mut JamRng, parts: &[Part], last_bar: bool, mut play: impl F
     }
 }
 
+/// The hits a cycled variant drew on its cycle's bars, by (cycle bar, part), played again on the
+/// bars after.
+type Replay = BTreeMap<(u32, usize), Vec<(Hit, u8)>>;
+
+/// Draws the hits `variant` plays in bar `bar` and hands each to `play` with its velocity: not
+/// cycled, [`play_parts`]'; cycled, each part draws on the cycle's own bars and `replay` keeps its
+/// hits, a later bar plays the hits kept for its cycle's bar with no draw, and a last-bar part
+/// draws on the last bar either way.
+fn play_variant(
+    rng: &mut JamRng,
+    variant: &Variant,
+    bar: u32,
+    last_bar: bool,
+    replay: &mut Replay,
+    mut play: impl FnMut(&Hit, u8),
+) {
+    let Some(cycle) = variant.cycle_bars.map(u32::from) else {
+        return play_parts(rng, &variant.parts, last_bar, play);
+    };
+    for (index, part) in variant.parts.iter().enumerate() {
+        let at = (bar % cycle, index);
+        let last_only = matches!(part.kind, PartKind::LastBar(_));
+        if bar < cycle || last_only {
+            let mut drawn = Vec::new();
+            play_parts(
+                rng,
+                std::slice::from_ref(part),
+                last_bar,
+                |hit, velocity| {
+                    play(hit, velocity);
+                    drawn.push((*hit, velocity));
+                },
+            );
+            if !last_only {
+                replay.insert(at, drawn);
+            }
+        } else {
+            for (hit, velocity) in replay.get(&at).into_iter().flatten() {
+                play(hit, *velocity);
+            }
+        }
+    }
+}
+
+/// What [`write`] drew for a bass that follows the kick, laid once every part is in place.
+struct Follower {
+    channel: ChannelId,
+    table: FollowKick,
+    /// For each bar of the table's cycle, each step: the pitch a later note there plays and its
+    /// velocity's jitter.
+    slots: Vec<[(Pitch, u8); STEPS_PER_BAR as usize]>,
+    range: Option<(u8, u8)>,
+}
+
+impl Follower {
+    /// Draws the slots, in the order the module documents.
+    fn draw(
+        rng: &mut JamRng,
+        channel: ChannelId,
+        table: FollowKick,
+        range: Option<(u8, u8)>,
+    ) -> Self {
+        let mut slots =
+            vec![[(Pitch::Root, 0); STEPS_PER_BAR as usize]; usize::from(table.cycle_bars)];
+        for slot in slots.iter_mut().flatten() {
+            let pitch = if table.octave_down.is_some_and(|p| rng.chance(p)) {
+                Pitch::OctaveDown
+            } else if table.next_degree.is_some_and(|p| rng.chance(p)) {
+                Pitch::NextDegree
+            } else {
+                Pitch::Root
+            };
+            // Below the table's jitter, a u8.
+            *slot = (pitch, rng.jitter(u32::from(table.jitter)) as u8);
+        }
+        Follower {
+            channel,
+            table,
+            slots,
+            range,
+        }
+    }
+
+    /// The bass on `kicks` (sorted, one a tick), before its range: a note on each, to the next
+    /// in its bar or to the bar's end, at most the table's longest; the bar's first the root.
+    fn lay(
+        &self,
+        kicks: &[Ticks],
+        key: KeySignature,
+        progression: [u8; 4],
+        grid: Grid,
+    ) -> Vec<JamNote> {
+        let bar_ticks = grid.bar_start(1);
+        let longest = grid.steps(self.table.max_length).0;
+        let bar_of = |tick: Ticks| tick.0.div_euclid(bar_ticks);
+        kicks
+            .iter()
+            .enumerate()
+            .map(|(i, &tick)| {
+                let bar = bar_of(tick);
+                let bar_end = (bar + 1) * bar_ticks;
+                let next = kicks.get(i + 1).map_or(bar_end, |next| next.0.min(bar_end));
+                let step = ((tick.0 - bar * bar_ticks) / grid.step) as usize;
+                // A bar and a step of a Jam: small and not negative.
+                let (pitch, jitter) = self.slots[bar as usize % self.slots.len()][step];
+                let first = i == 0 || bar_of(kicks[i - 1]) != bar;
+                let (pitch, base) = if first {
+                    (Pitch::Root, self.table.base)
+                } else {
+                    (pitch, self.table.later_base)
+                };
+                let degree = progression[bar as usize % progression.len()];
+                JamNote {
+                    tick,
+                    length: Ticks((next - tick.0).min(longest)),
+                    key: bass_note(key, degree, pitch),
+                    velocity: base
+                        .saturating_sub(jitter)
+                        .clamp(*VELOCITY_RANGE.start(), *VELOCITY_RANGE.end()),
+                }
+            })
+            .collect()
+    }
+}
+
 /// A channel's notes as they are written: a later one on a tick and key replaces the earlier.
 #[derive(Default)]
 struct Written(BTreeMap<(Ticks, u8), JamNote>);
@@ -992,6 +1178,59 @@ impl Grid {
 /// Writes the Jam `request` asks for. Every draw comes from one [`JamRng`] seeded with the
 /// request's seed, in the order the module documents.
 pub fn write(request: &JamRequest) -> JamPattern {
+    let (pattern, followers) = draft(request);
+    laid(pattern, &followers, request.key)
+}
+
+/// [`write`] for a roll that keeps the parts of the channels in `keep` from `previous` (a lock,
+/// or one channel's own roll, which keeps every other): [`JamPattern::keeping`], then each bass
+/// that follows the kick and was not kept laid on the kick the pattern now holds. Why the bass
+/// last: the drums it plays with may be kept from the roll before (rolling the bass alone, or
+/// with the drums locked) and may come after it in the rack, so only the finished pattern knows
+/// its kick; a kept bass is the roll before's and is never laid again, and no draw depends on
+/// the kick, so the other channels stay what their seed writes.
+pub fn write_keeping(
+    request: &JamRequest,
+    previous: &JamPattern,
+    keep: &[ChannelId],
+) -> JamPattern {
+    let (pattern, mut followers) = draft(request);
+    followers.retain(|follower| kept_part(previous, keep, follower.channel).is_none());
+    laid(pattern.keeping(previous, keep), &followers, request.key)
+}
+
+/// `pattern` with each of `followers` laid on its kick and fitted to its range; with no kick,
+/// as it is: each such bass its parts'.
+fn laid(mut pattern: JamPattern, followers: &[Follower], key: KeySignature) -> JamPattern {
+    if followers.is_empty() {
+        return pattern;
+    }
+    let kicks = pattern.kick_ticks();
+    if kicks.is_empty() {
+        return pattern;
+    }
+    let grid = Grid {
+        step: i64::from(pattern.ppq / 4),
+    };
+    for follower in followers {
+        let drawn = follower.lay(&kicks, key, pattern.progression, grid);
+        let (notes, dropped) = fit(&drawn, follower.range);
+        if let Some(part) = pattern
+            .parts
+            .iter_mut()
+            .find(|part| part.channel == follower.channel)
+        {
+            part.drawn = drawn;
+            part.notes = notes;
+            part.dropped = dropped;
+        }
+    }
+    pattern
+}
+
+/// Every draw of a Jam and the pattern it writes, each bass that follows the kick its parts'
+/// until [`laid`].
+fn draft(request: &JamRequest) -> (JamPattern, Vec<Follower>) {
     let table = request.genre.table();
     let mut rng = JamRng::for_jam(request.genre, request.seed);
     let progressions = table.progressions(request.key.scale);
@@ -1005,11 +1244,13 @@ pub fn write(request: &JamRequest) -> JamPattern {
             *picked = rng.below(count as u32) as u8;
         }
     }
-    let variant = |part: usize, of: &'static [Variant]| &of[usize::from(variants[part])].parts;
+    let variant = |part: usize, of: &'static [Variant]| &of[usize::from(variants[part])];
     let grid = Grid {
         step: i64::from(request.ppq / 4),
     };
+    let bass = variant(7, &table.bass);
     let mut parts = Vec::with_capacity(request.channels.len());
+    let mut followers = Vec::new();
     for &JamChannel {
         channel,
         role,
@@ -1018,6 +1259,11 @@ pub fn write(request: &JamRequest) -> JamPattern {
     } in &request.channels
     {
         let mut written = Written::default();
+        // A cycled variant's hits, by its place in PARTS.
+        let mut replays: [Replay; 9] = Default::default();
+        if let (Role::Bass, Some(follow)) = (role, bass.follow_kick) {
+            followers.push(Follower::draw(&mut rng, channel, follow, range));
+        }
         let mut melody = Melody {
             pool: melody_pool(request.key),
             previous: None,
@@ -1030,22 +1276,31 @@ pub fn write(request: &JamRequest) -> JamPattern {
                 Role::Drums(map) => {
                     for (index, voice) in Voice::ALL.into_iter().enumerate() {
                         let Some(key) = map.key(voice) else { continue };
-                        let parts = variant(index, table.voice(voice));
-                        play_parts(&mut rng, parts, last_bar, |hit, v| {
+                        let played = variant(index, table.voice(voice));
+                        let replay = &mut replays[index];
+                        play_variant(&mut rng, played, bar, last_bar, replay, |hit, v| {
                             written.put(grid.tick(bar, hit), Ticks(0), key, v);
                         });
                     }
                 }
                 Role::Chords => {
                     let stack = chord(request.key, degree, table.sevenths);
-                    play_parts(&mut rng, variant(6, &table.chords), last_bar, |hit, v| {
-                        for &key in &stack {
-                            written.put(grid.tick(bar, hit), grid.steps(hit.length), key, v);
-                        }
-                    });
+                    let chords = variant(6, &table.chords);
+                    play_variant(
+                        &mut rng,
+                        chords,
+                        bar,
+                        last_bar,
+                        &mut replays[6],
+                        |hit, v| {
+                            for &key in &stack {
+                                written.put(grid.tick(bar, hit), grid.steps(hit.length), key, v);
+                            }
+                        },
+                    );
                 }
                 Role::Bass => {
-                    play_parts(&mut rng, variant(7, &table.bass), last_bar, |hit, v| {
+                    play_variant(&mut rng, bass, bar, last_bar, &mut replays[7], |hit, v| {
                         let key = bass_note(request.key, degree, hit.pitch);
                         written.put(grid.tick(bar, hit), grid.steps(hit.length), key, v);
                     });
@@ -1075,7 +1330,7 @@ pub fn write(request: &JamRequest) -> JamPattern {
             dropped,
         });
     }
-    JamPattern {
+    let pattern = JamPattern {
         ppq: request.ppq,
         bars: request.bars,
         progression,
@@ -1084,7 +1339,8 @@ pub fn write(request: &JamRequest) -> JamPattern {
         variants,
         melody_longest: table.melody[usize::from(variants[8])].max_length,
         parts,
-    }
+    };
+    (pattern, followers)
 }
 
 /// The octave offsets a whole part is tried at, in this order.
@@ -1613,6 +1869,123 @@ mod tests {
                         back = back.moved(to.channel, to);
                     }
                     assert_eq!(back, one, "{genre:?} {scale:?} {seed}, back");
+                }
+            }
+        }
+    }
+
+    // The 808 follows the kick, over many trap seeds: the drums before or after the bass in the
+    // rack, 4 or 8 bars, without a range, on the Electric Bass's 26..=45 and on 40..=46 (narrower
+    // than an octave, so some notes drop): every bass note starts on a kick and ends by the next
+    // one's start; the kick's bars past the first two play bar (bar mod 2)'s hits again, the last
+    // bar holding them and maybe more. A roll keeping some channels from one of other bars and
+    // seed: each kept part is the roll before's, repeated and cut; a bass not kept starts on the
+    // kick the pattern ends up with; every other part is what its seed writes.
+    #[test]
+    fn a_trap_808_starts_on_a_kick_whenever_the_jam_has_one() {
+        let bass = |range| JamChannel {
+            channel: ChannelId(2),
+            role: Role::Bass,
+            range,
+            articulation: Articulation::Plucked,
+        };
+        let parts_of = |jam: &JamPattern, role: fn(&Role) -> bool| -> Vec<JamNote> {
+            let part = jam.parts.iter().find(|part| role(&part.role));
+            part.expect("the part").notes.clone()
+        };
+        let drums_of = |jam: &JamPattern| parts_of(jam, |role| matches!(role, Role::Drums(_)));
+        let bass_of = |jam: &JamPattern| parts_of(jam, |role| *role == Role::Bass);
+        let on_kicks = |jam: &JamPattern, what: &str| {
+            let kicks: Vec<Ticks> = drums_of(jam)
+                .iter()
+                .filter(|note| note.key == 36)
+                .map(|note| note.tick)
+                .collect();
+            let bass = bass_of(jam);
+            assert!(!kicks.is_empty() && !bass.is_empty(), "{what}");
+            for (note, next) in bass.iter().zip(bass.iter().skip(1)) {
+                assert!(
+                    note.tick.0 + note.length.0 <= next.tick.0,
+                    "{what}: {note:?}"
+                );
+            }
+            assert!(bass.iter().all(|note| kicks.contains(&note.tick)), "{what}");
+        };
+        let bar_of = |notes: &[JamNote], bar: i64| -> Vec<(i64, u8)> {
+            notes
+                .iter()
+                .filter(|note| note.key == 36 && note.tick.0.div_euclid(384) == bar)
+                .map(|note| (note.tick.0 - bar * 384, note.velocity))
+                .collect()
+        };
+        for seed in 0..100 {
+            for bars in [4, 8] {
+                for (bass_first, range) in [
+                    (false, None),
+                    (true, None),
+                    (false, Some((26, 45))),
+                    (true, Some((40, 46))),
+                ] {
+                    let mut channels = vec![
+                        JamChannel::from((ChannelId(1), Role::Drums(DrumMap::GM))),
+                        bass(range),
+                        JamChannel::from((ChannelId(3), Role::Chords)),
+                    ];
+                    if bass_first {
+                        channels.swap(0, 1);
+                    }
+                    let scale = if seed % 2 == 0 {
+                        Scale::Minor
+                    } else {
+                        Scale::Major
+                    };
+                    let request = JamRequest {
+                        genre: Genre::Trap,
+                        key: key((seed % 12) as u8, scale),
+                        bars,
+                        seed,
+                        ppq: 96,
+                        channels,
+                    };
+                    let what =
+                        format!("seed {seed}, {bars} bars, {range:?}, bass first {bass_first}");
+                    let jam = write(&request);
+                    on_kicks(&jam, &what);
+                    let kick = drums_of(&jam);
+                    for bar in 2..i64::from(bars) {
+                        let (again, was) = (bar_of(&kick, bar), bar_of(&kick, bar % 2));
+                        if bar + 1 < i64::from(bars) {
+                            assert_eq!(again, was, "{what}: bar {bar}");
+                        } else {
+                            assert!(was.iter().all(|hit| again.contains(hit)), "{what}");
+                        }
+                    }
+                    let before = write(&JamRequest {
+                        seed: seed + 500,
+                        bars: 12 - bars,
+                        ..request.clone()
+                    });
+                    let (was, end) = (i64::from(12 - bars) * 384, i64::from(bars) * 384);
+                    for keep in [
+                        &[ChannelId(1)][..],
+                        &[ChannelId(1), ChannelId(3)],
+                        &[ChannelId(2)],
+                        &[ChannelId(2), ChannelId(3)],
+                    ] {
+                        let rolled = write_keeping(&request, &before, keep);
+                        for (part, fresh) in rolled.parts.iter().zip(&jam.parts) {
+                            let old = before.parts.iter().find(|old| old.channel == part.channel);
+                            if keep.contains(&part.channel) {
+                                let old = old.expect("kept");
+                                assert_eq!(part.notes, repeated(&old.notes, was, end), "{what}");
+                            } else if part.role != Role::Bass {
+                                assert_eq!(part, fresh, "{what}");
+                            }
+                        }
+                        if !keep.contains(&ChannelId(2)) {
+                            on_kicks(&rolled, &format!("{what}, kept {keep:?}"));
+                        }
+                    }
                 }
             }
         }

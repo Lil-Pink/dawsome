@@ -25,8 +25,8 @@ rtrb = "0.4.1"
 libc = "0.2"
 
 [dev-dependencies]
-# Reads the known answers tests/fixtures/gen_p27_expected.py, gen_p28_expected.py and
-# gen_p29_expected.py write.
+# Reads the known answers tests/fixtures/gen_p27_expected.py, gen_p28_expected.py,
+# gen_p29_expected.py and gen_p47_expected.py write.
 serde_json.workspace = true
 # Hashes rendered frames for the known answers compared to the bit.
 sha2 = "0.11"

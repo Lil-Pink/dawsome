@@ -10,7 +10,7 @@ dawsome-engine.workspace = true
 dawsome-host-common.workspace = true
 # Pinned: the host layer follows this exact API (instance lifetimes, handler traits).
 clack-host = "=0.2.0"
-clack-extensions = { version = "=0.2.0", features = ["clack-host", "audio-ports", "gui", "latency", "note-ports", "params", "posix-fd", "state", "thread-check", "timer"] }
+clack-extensions = { version = "=0.2.0", features = ["clack-host", "audio-ports", "gui", "latency", "note-ports", "params", "posix-fd", "preset-discovery", "state", "thread-check", "timer"] }
 # A plugin's state is stored in the project as standard padded base64 text.
 base64 = "0.23"
 

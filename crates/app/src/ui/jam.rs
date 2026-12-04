@@ -41,7 +41,11 @@ pub enum JamMessage {
     Next,
     /// The prompt's Cancel (and Esc): it closes, nothing written.
     Cancel,
+    /// The prompt's "Use the genre's sounds" ticked or not.
+    PromptSounds(bool),
     Genre(GenreChoice),
+    /// The window's "Genre's sounds" ticked or not.
+    GenreSounds(bool),
     /// The Tempo row's Auto: the genre's tempo, or the one typed.
     AutoTempo(bool),
     TempoEdited(String),
@@ -260,10 +264,18 @@ fn fitted(name: &str, room: f32, size: f32) -> String {
     fit_width(name, room, size).map_or_else(String::new, std::borrow::Cow::into_owned)
 }
 
+/// The prompt's hint under "Use the genre's sounds".
+pub const BAND_HINT: &str =
+    "Adds drums, bass, chords and melody instruments that suit the genre; a new genre changes them.";
+
+/// The window's hint beside "Genre's sounds".
+pub const FOLLOW_HINT: &str = "Plays the genre's own instruments; a new genre swaps them";
+
 /// The prompt: the rack's channels, each with its tick and its part (a channel with no part
-/// found is off, its tick dim until a part is picked, and says "pick a role"), then Next (once a
-/// channel ticked has a part) and Cancel.
-pub fn prompt(rows: &[PromptRow]) -> Element<'_, Message> {
+/// found is off, its tick dim until a part is picked, and says "pick a role"); "Use the genre's
+/// sounds" when `sounds` offers it (ticked or not); then Next (once a channel ticked has a part,
+/// or the genre's sounds are ticked) and Cancel.
+pub fn prompt(rows: &[PromptRow], sounds: Option<bool>) -> Element<'_, Message> {
     let lines = rows.iter().map(|shown| {
         let channel = shown.channel;
         let tick = checkbox(shown.joined)
@@ -299,14 +311,36 @@ pub fn prompt(rows: &[PromptRow]) -> Element<'_, Message> {
         };
         row![tick, role].spacing(8).align_y(Center).into()
     });
-    let list = container(scrollable(column(lines).spacing(4))).max_height(PROMPT_LIST_MOST);
-    let ready = rows.iter().any(|row| row.joined && row.role.is_some());
+    let list = (!rows.is_empty())
+        .then(|| container(scrollable(column(lines).spacing(4))).max_height(PROMPT_LIST_MOST));
+    let ready = sounds == Some(true) || rows.iter().any(|row| row.joined && row.role.is_some());
+    let intro = if rows.is_empty() {
+        "The rack is empty: the Jam brings instruments of its own."
+    } else {
+        "Tick the instruments that play, and the part each one fills."
+    };
+    let band = sounds.map(|on| {
+        column![
+            checkbox(on)
+                .label("Use the genre's sounds")
+                .size(CHECK_BOX)
+                .spacing(8)
+                .text_size(size::BODY)
+                .style(style::check_box)
+                .on_toggle(|on| send(JamMessage::PromptSounds(on))),
+            text(BAND_HINT)
+                .size(size::LABEL)
+                .color(style::palette().text_secondary),
+        ]
+        .spacing(4)
+    });
     column![
         text("Start a Jam").size(size::TITLE),
-        text("Tick the instruments that play, and the part each one fills.")
+        text(intro)
             .size(size::LABEL)
             .color(style::palette().text_secondary),
         list,
+        band,
         text(MELODY_HINT)
             .size(size::LABEL)
             .color(style::palette().text_secondary),
@@ -370,6 +404,8 @@ const TEMPO_WIDTH: f32 = 64.0;
 const ROOT_WIDTH: f32 = 62.0;
 const SEED_WIDTH: f32 = 96.0;
 const DICE_WIDTH: f32 = 28.0;
+/// "Genre's sounds" with its box: the room its hint starts after.
+const FOLLOW_TICK_WIDTH: f32 = 128.0;
 
 /// The channel table: its header's height, a row's, the space inside its panel, a row's
 /// instrument menu, its role menu, Lock, the die and "×", the space between them, and the add
@@ -428,6 +464,9 @@ pub struct JamRow {
     pub locked: bool,
     /// Its part waits for the next roll: it joined since the last roll, or its role changed.
     pub pending: bool,
+    /// It plays a channel the Jam added with the genre's sounds, and a new genre swaps that
+    /// channel's set while "Genre's sounds" is ticked; a switch by hand ends it.
+    pub follows: bool,
 }
 
 /// What the Jam window shows.
@@ -444,6 +483,8 @@ pub struct JamPage<'a> {
     /// switches to, and what "+ Add instrument…" adds (with the part each would play).
     pub free: Vec<ChannelChoice>,
     pub addable: Vec<AddChoice>,
+    /// "Genre's sounds", ticked or not, when the genre's sounds ship; none: not shown.
+    pub genre_sounds: Option<bool>,
     /// The seed field: the last roll's seed (which writes the same pattern again, as `dawsome
     /// jam --seed` does), or one typed or drawn for the next roll.
     pub seed: &'a str,
@@ -562,9 +603,38 @@ impl<'a> JamPage<'a> {
         .height(ROW_HEIGHT + 4.0)
         .align_y(Center);
         let table = self.table();
-        let page = column![settings, column![roll, status].spacing(4), table, buttons]
-            .spacing(GAP)
-            .height(Fill);
+        let follow = self.genre_sounds.map(|on| {
+            let tick = checkbox(on)
+                .label("Genre's sounds")
+                .size(CHECK_BOX)
+                .spacing(6)
+                .text_size(size::LABEL)
+                .style(style::check_box)
+                .on_toggle(|on| send(JamMessage::GenreSounds(on)));
+            let hint_room = room - FOLLOW_TICK_WIDTH - 12.0;
+            container(
+                row![
+                    container(tick).width(FOLLOW_TICK_WIDTH),
+                    text(fitted(FOLLOW_HINT, hint_room, size::LABEL))
+                        .size(size::LABEL)
+                        .color(style::palette().text_secondary)
+                        .wrapping(text::Wrapping::None),
+                ]
+                .spacing(12)
+                .align_y(Center),
+            )
+            .height(ROW_HEIGHT)
+            .align_y(Center)
+        });
+        let page = column![
+            settings,
+            follow,
+            column![roll, status].spacing(4),
+            table,
+            buttons
+        ]
+        .spacing(GAP)
+        .height(Fill);
         container(page)
             .padding(PADDING)
             .width(Fill)

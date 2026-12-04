@@ -14,8 +14,10 @@ use std::collections::BTreeSet;
 use dawsome_engine::project::Note;
 use dawsome_engine::time::{self, Ticks, SWING_RANGE};
 
+#[cfg(test)]
+use crate::ui::note_gesture::key_of;
 use crate::ui::note_gesture::{
-    key_of, moved, velocity_of_steps, velocity_steps, Change, Target, VELOCITY_STEPS,
+    moved, velocity_of_steps, velocity_steps, Change, Target, VELOCITY_STEPS,
 };
 use crate::ui::piano_layout::drawn_length;
 
@@ -24,27 +26,9 @@ use crate::ui::piano_layout::drawn_length;
 pub const HUMANIZE_TICKS: i64 = 5;
 pub const HUMANIZE_STEPS: i64 = 8;
 
-/// `notes` with no two on one channel, tick and key: of those that would share, the longest
-/// stays, then the loudest, then the first given. Sorted as the pattern keeps notes (tick,
-/// channel, key).
-pub fn settled(notes: Vec<Note>) -> Vec<Note> {
-    let mut indexed: Vec<(usize, Note)> = notes.into_iter().enumerate().collect();
-    indexed.sort_by(|(a_index, a), (b_index, b)| {
-        let place = |note: &Note| (note.start, note.channel, note.key);
-        place(a)
-            .cmp(&place(b))
-            .then(b.length.cmp(&a.length))
-            .then(b.velocity.total_cmp(&a.velocity))
-            .then(a_index.cmp(b_index))
-    });
-    let mut kept: Vec<Note> = Vec::with_capacity(indexed.len());
-    for (_, note) in indexed {
-        if kept.last().map(key_of) != Some(key_of(&note)) {
-            kept.push(note);
-        }
-    }
-    kept
-}
+/// `notes` with no two on one channel, tick and key (the longest, then the loudest, then the
+/// first given stays): the engine's, which the note helpers share.
+pub use dawsome_engine::notes::settled;
 
 /// The change that puts `add` in place of `notes`, kept apart by [`settled`].
 fn replaced(target: &Target, notes: &[Note], add: Vec<Note>) -> Change {
@@ -471,6 +455,7 @@ mod tests {
             signature: dawsome_engine::time::TimeSignature::COMMON,
             channel: ChannelId(1),
             notes,
+            swing_tenths: dawsome_engine::time::STRAIGHT_SWING,
         }
     }
 

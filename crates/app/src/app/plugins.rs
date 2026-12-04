@@ -37,7 +37,7 @@ use crate::ui::param_window::{Heading, ParamPanel, SLIDER_WIDTH};
 use crate::ui::picker::{self as picker_view, Picker, PickerMessage, PickerTarget, Press};
 
 /// The largest state captured at the end of every gesture; bigger ones wait for a save.
-const UNDOABLE_STATE_BYTES: usize = 4 << 20;
+pub(super) const UNDOABLE_STATE_BYTES: usize = 4 << 20;
 
 /// How long after a gesture ends its capture waits: long enough for the audio thread to have
 /// applied its last value (a callback is about 11 ms at 512 frames and 48 kHz).
@@ -249,6 +249,7 @@ impl App {
     pub(super) fn plugins_busy(&self) -> bool {
         self.scan.is_some()
             || !self.captures.is_empty()
+            || self.presets.busy()
             || self
                 .session
                 .registry()
@@ -263,6 +264,7 @@ impl App {
     pub(super) fn plugins_due(&self) -> bool {
         self.scan.is_some()
             || !self.captures.is_empty()
+            || self.presets.busy()
             || (!self.render_hosts.is_empty() && self.files.modal.is_none())
             || self
                 .session
@@ -666,16 +668,31 @@ impl App {
         self.captures.insert(owner, Instant::now() + CAPTURE_DELAY);
     }
 
+    /// Captures a preset load's state now, as one undo step when the bytes changed.
+    pub(super) fn capture_preset(&mut self, owner: ProcessorOwner) {
+        self.capture_now(owner, true);
+    }
+
     /// Captures `owner`'s state into the document when it differs from what the document
     /// holds: one undo step when `undoable` (a state too big for that waits for the save),
-    /// none when saving.
+    /// none when saving. A document holding no state holds the plugin's initial state (the
+    /// host's [`ProcessorHost::initial_state`]): capturing that state unchanged is no step.
+    /// Why: an undo back to "no state" loads the initial state, and a plugin may say it changed
+    /// after that (Surge XT's late dirty, once its audio has run), which would record the
+    /// initial state as a step of its own and lose the redo.
     fn capture_now(&mut self, owner: ProcessorOwner, undoable: bool) {
+        self.capture_state_now(owner, undoable);
+        self.preset_captured(owner);
+    }
+
+    fn capture_state_now(&mut self, owner: ProcessorOwner, undoable: bool) {
         let Some(stored) = self.plugin_reference(owner).map(|r| r.state.clone()) else {
             return;
         };
         let Some(host) = host_of(&self.session, owner) else {
             return;
         };
+        let stored = stored.or_else(|| host.initial_state(owner));
         let captured = match host.capture_state(owner) {
             Ok(captured) => captured,
             Err(HostError::Missing) => return,
@@ -727,32 +744,11 @@ impl App {
             .hosts()
             .flat_map(ProcessorHost::tick)
             .collect();
-        for HostNotice { owner, kind } in notices {
-            match kind {
-                NoticeKind::Dirty => {
-                    self.captures.entry(owner).or_insert_with(Instant::now);
-                }
-                NoticeKind::Closed => {}
-                NoticeKind::Restart => {
-                    self.capture_now(owner, true);
-                    let result = self.session.recreate(owner);
-                    self.after_edit(result);
-                }
-                NoticeKind::Params => self.rebuild_panel(owner),
-                NoticeKind::Failed(reason) => {
-                    let name = self
-                        .plugin_reference(owner)
-                        .map_or_else(String::new, |r| r.display_name().to_owned());
-                    self.notice = Some(format!("Plugin failed: {name}: {reason}"));
-                }
-                NoticeKind::Key {
-                    scancode,
-                    pressed,
-                    repeat,
-                } => self.plugin_key(scancode, pressed, repeat),
-                NoticeKind::KeysLost => self.plugin_keys_lost(),
-            }
+        for notice in notices {
+            self.handle_plugin_notice(notice);
         }
+        self.poll_presets();
+        self.presets_overdue(Instant::now());
         // A capture waits while its plugin's slider is still being dragged.
         let dragging = match &self.drag {
             Some(drag) => match drag.target {
@@ -778,6 +774,39 @@ impl App {
             self.read_player_events();
         }
         self.poll_scan();
+    }
+
+    /// What a plugin's host said of `owner`'s plugin, acted on: from [`App::plugin_tick`], or
+    /// handed on by a load that asked the host at once ([`apply_state`]).
+    ///
+    /// [`apply_state`]: super::presets::apply_state
+    pub(super) fn handle_plugin_notice(&mut self, HostNotice { owner, kind }: HostNotice) {
+        match kind {
+            NoticeKind::Dirty => {
+                self.captures.entry(owner).or_insert_with(Instant::now);
+            }
+            NoticeKind::Closed => {}
+            NoticeKind::Restart => {
+                self.capture_now(owner, true);
+                let result = self.session.recreate(owner);
+                self.after_edit(result);
+            }
+            NoticeKind::Params => self.rebuild_panel(owner),
+            NoticeKind::Failed(reason) => {
+                let name = self
+                    .plugin_reference(owner)
+                    .map_or_else(String::new, |r| r.display_name().to_owned());
+                self.notice = Some(format!("Plugin failed: {name}: {reason}"));
+            }
+            NoticeKind::Key {
+                scancode,
+                pressed,
+                repeat,
+            } => self.plugin_key(scancode, pressed, repeat),
+            NoticeKind::KeysLost => self.plugin_keys_lost(),
+            NoticeKind::PresetLoaded(at) => self.preset_loaded(owner, at),
+            NoticeKind::PresetProblem(message) => self.preset_problem(owner, &message),
+        }
     }
 
     /// Starts a plugin scan in the background, unless one runs or this run scans nothing.
@@ -1842,5 +1871,428 @@ pub(super) mod app_tests {
             "{notice}"
         );
         assert!(notice.contains("Missing FX"), "{notice}");
+    }
+
+    /// Plugin presets as the window loads them, against gen_p47's "loads": one undo step each.
+    mod preset_loads {
+        use dawsome_host_common::presets::PresetIndex;
+        use serde_json::Value;
+
+        use super::*;
+        use crate::app::presets::PluginPresetMessage;
+
+        fn loads() -> Value {
+            let path = Path::new(FIXTURES).join("p47_expected.json");
+            let text = std::fs::read_to_string(path).expect("gen_p47_expected.py --write");
+            serde_json::from_str::<Value>(&text).expect("JSON")["loads"].clone()
+        }
+
+        fn owner(text: &str) -> ProcessorOwner {
+            match text.split_once(':') {
+                Some(("effect", id)) => ProcessorOwner::Effect(EffectId(id.parse().expect("id"))),
+                Some((_, id)) => ProcessorOwner::Channel(ChannelId(id.parse().expect("id"))),
+                None => panic!("{text}"),
+            }
+        }
+
+        /// An app on `project` hosting the presets copy, its preset files beside it, and the
+        /// copy's index as the generator writes it, opened.
+        fn presets_app(test: &str, project: &str) -> (App, Player, PathBuf) {
+            let dir = temp_dir(test);
+            let file = dir.join("dawsome_test_presets.clap");
+            std::fs::copy(test_plugin_file(), &file).expect("copy");
+            let folder = dir.join("dawsome_test_presets");
+            let fixtures = Path::new(FIXTURES).join("p47/presets");
+            for entry in walkdir(&fixtures) {
+                let target = folder.join(entry.strip_prefix(&fixtures).expect("below"));
+                std::fs::create_dir_all(target.parent().expect("folder")).expect("folder");
+                std::fs::copy(&entry, target).expect("copy");
+            }
+            let host = Host {
+                clap: ClapHost::new(catalogue_of(file.clone())),
+                ..Host::offline()
+            };
+            let (mut app, player) = app_hosted(&Path::new(FIXTURES).join(project), host);
+            let inside = |path: &Path| {
+                let quoted = serde_json::to_string(path.to_str().expect("UTF-8")).expect("json");
+                quoted[1..quoted.len() - 1].to_owned()
+            };
+            let expected = std::fs::read_to_string(Path::new(FIXTURES).join("p47_expected.json"))
+                .expect("answers");
+            let answers: Value = serde_json::from_str(&expected).expect("JSON");
+            let index = answers["index_file"]
+                .as_str()
+                .expect("index")
+                .replace("$PRESETS", &inside(&folder))
+                .replace("$PLUGIN", &inside(&file))
+                .replace("$SIZE", "0")
+                .replace("$MTIME", "0")
+                .replace("$SKIPPED", "0");
+            let index: PresetIndex = serde_json::from_str(&index).expect("an index");
+            app.presets
+                .indexes
+                .insert(crate::app::presets::Source::Clap(file), index);
+            (app, player, folder)
+        }
+
+        // The Presets page with 20,000 presets, the index's cap (P4's measure; numbers in
+        // docs/performance.md): the time to open it (the saved index read, the first view) and to type
+        // one filter character (the words set, one view), "e", which every preset holds (the
+        // most lines built), and "x", which none does. Run by hand in a release build:
+        // cargo test --release -p dawsome-app --bin dawsome-app -- --ignored twenty_thousand --nocapture
+        #[test]
+        #[ignore = "a measure, run by hand in a release build"]
+        fn the_page_with_twenty_thousand_presets_measured() {
+            use crate::ui::presets::PresetList;
+            use std::time::Instant;
+            let (mut app, _player, _folder) = presets_app("presets-20000", "p47_sine.json");
+            let source = app
+                .presets
+                .indexes
+                .keys()
+                .next()
+                .cloned()
+                .expect("an index");
+            let mut index = app.presets.indexes[&source].clone();
+            let model = index.presets[0].clone();
+            let kinds = ["Bass", "Lead", "Pad", "Keys"];
+            index.presets = (0..20_000)
+                .map(|n| dawsome_host_common::presets::Preset {
+                    name: format!("Preset {n:05} {}", kinds[n % 4]),
+                    category: format!("Folder {:02}", n % 40),
+                    plugins: Vec::new(),
+                    ..model.clone()
+                })
+                .collect();
+            let file = temp_dir("presets-20000-index").join("index.json");
+            index.save(&file).expect("saved");
+            let lines = |app: &App| match app.preset_view(SINE).list {
+                PresetList::Lines(lines) => lines.len(),
+                PresetList::Said(_) => 0,
+            };
+            let started = Instant::now();
+            let loaded = PresetIndex::load(&file).expect("loaded");
+            app.presets.indexes.insert(source, loaded);
+            let shown = lines(&app);
+            eprintln!("open: {:?} ({shown} lines)", started.elapsed());
+            for words in ["e", "x"] {
+                let mut times = Vec::new();
+                for _ in 0..7 {
+                    // What a keystroke does with the page open: the words set, the view built.
+                    let started = Instant::now();
+                    app.params.presets.filter = words.into();
+                    let kept = lines(&app);
+                    times.push((started.elapsed(), kept));
+                }
+                times.sort();
+                eprintln!(
+                    "typed {words:?}: median {:?}, slowest {:?} ({} lines)",
+                    times[3].0, times[6].0, times[3].1
+                );
+            }
+        }
+
+        fn walkdir(dir: &Path) -> Vec<PathBuf> {
+            let mut files = Vec::new();
+            for entry in std::fs::read_dir(dir).expect("dir").flatten() {
+                if entry.path().is_dir() {
+                    files.extend(walkdir(&entry.path()));
+                } else {
+                    files.push(entry.path());
+                }
+            }
+            files
+        }
+
+        /// Plays a few blocks and ticks past the capture delay: what the window does.
+        fn settle(app: &mut App, player: &mut Player) {
+            for _ in 0..4 {
+                player.process(&mut [[0.0; 2]; 512]);
+                app.plugin_tick();
+                std::thread::sleep(CAPTURE_DELAY + Duration::from_millis(10));
+                app.plugin_tick();
+            }
+        }
+
+        fn load(app: &mut App, owner: ProcessorOwner, category: &str, name: &str) {
+            let PluginPresetList::Ready { index, plugin } = app.preset_list(owner) else {
+                panic!("the list is open");
+            };
+            let row = presets::rows(index, &plugin)
+                .iter()
+                .position(|p| p.category == category && p.name == name)
+                .unwrap_or_else(|| panic!("{category} / {name}"));
+            let _ = app.update(Message::PluginPreset(PluginPresetMessage::Load {
+                owner,
+                row,
+            }));
+        }
+
+        use crate::app::presets::PluginPresetList;
+        use dawsome_host_common::presets;
+
+        /// Each case: the states after each load, then undo walks them back, one step each, and
+        /// no further.
+        #[test]
+        fn each_load_is_one_undo_step() {
+            for (name, case) in loads().as_object().expect("cases") {
+                let Some(steps) = case["steps"].as_array() else {
+                    continue;
+                };
+                let (mut app, mut player, folder) = presets_app(
+                    &format!("load-{name}"),
+                    case["project"].as_str().expect("p"),
+                );
+                let owner = owner(case["slot"].as_str().expect("slot"));
+                if let Some(file) = case["deleted"].as_str() {
+                    std::fs::remove_file(folder.join(file)).expect("deleted");
+                }
+                if case["playing"] == true {
+                    let _ = app.update(Message::Play);
+                }
+                let before = case["before"].as_str().map(str::to_owned);
+                assert_eq!(state(&app, owner), before, "{name}: before");
+                let _ = app.update(Message::PluginPreset(PluginPresetMessage::Open(owner)));
+                let mut states = Vec::new();
+                for (step, after) in steps.iter().zip(case["after"].as_array().expect("after")) {
+                    let pick = step.as_array().expect("pick");
+                    load(
+                        &mut app,
+                        owner,
+                        pick[0].as_str().expect("c"),
+                        pick[1].as_str().expect("n"),
+                    );
+                    if case["late"] == true {
+                        assert_eq!(state(&app, owner), before, "{name}: not yet applied");
+                    }
+                    if case["late"] == true && case["playing"] != true {
+                        // Stopped and silent, the plugin's audio half never runs: nothing
+                        // shows, and at the wait's end no step but the notice; one step once
+                        // audio runs.
+                        settle(&mut app, &mut player);
+                        assert_eq!(state(&app, owner), before, "{name}: stopped");
+                        assert_eq!(undo_len(&app), 0, "{name}: no step while stopped");
+                        std::thread::sleep(crate::app::presets::LOAD_WAIT);
+                        app.plugin_tick();
+                        assert_eq!(app.notice.as_deref(), case["notice"].as_str(), "{name}");
+                        assert_eq!(state(&app, owner), before, "{name}: still stopped");
+                        assert_eq!(undo_len(&app), 0, "{name}: no step at the wait's end");
+                        let _ = app.update(Message::Play);
+                    }
+                    settle(&mut app, &mut player);
+                    assert_eq!(
+                        state(&app, owner).as_deref(),
+                        after.as_str(),
+                        "{name}: after"
+                    );
+                    states.push(state(&app, owner));
+                }
+                if let Some(notice) = case["notice"].as_str().filter(|_| case["late"] != true) {
+                    assert_eq!(app.notice.as_deref(), Some(notice), "{name}");
+                } else if case["deleted"].is_null() {
+                    assert!(app.preset_mark(owner).is_some(), "{name}: marked");
+                }
+                // Undo walks back one load per step: the state before each, then the start.
+                let mut expected_back: Vec<Option<String>> = vec![before.clone()];
+                expected_back.extend(states.iter().cloned());
+                expected_back.dedup();
+                expected_back.pop();
+                assert_eq!(
+                    undo_len(&app),
+                    expected_back.len(),
+                    "{name}: a step per load"
+                );
+                for back in expected_back.iter().rev() {
+                    let _ = app.update(Message::Undo);
+                    settle(&mut app, &mut player);
+                    assert_eq!(&state(&app, owner), back, "{name}: undo");
+                }
+                let _ = app.update(Message::Undo);
+                assert_eq!(state(&app, owner), before, "{name}: no step more");
+            }
+        }
+
+        // A plugin that applies a preset at once and never says it loaded: the capture when the
+        // call returns makes the step, and no "has not loaded" notice comes.
+        #[test]
+        fn a_load_never_reported_is_captured_when_the_call_returns() {
+            let case = &loads()["unheard"];
+            let (mut app, mut player, _) = presets_app("unheard", "p47_sine.json");
+            let preset = presets::Preset {
+                name: "Unheard".into(),
+                kind: presets::LocationKind::Plugin,
+                path: None,
+                key: case["key"].as_str().map(str::to_owned),
+                plugins: Vec::new(),
+                category: "Built-in".into(),
+                creators: Vec::new(),
+                features: Vec::new(),
+                flags: 0,
+            };
+            app.load_preset(SINE, &preset);
+            settle(&mut app, &mut player);
+            assert_eq!(state(&app, SINE).as_deref(), case["after"].as_str());
+            std::thread::sleep(crate::app::presets::LOAD_WAIT);
+            app.plugin_tick();
+            assert_eq!(app.notice, None);
+        }
+
+        fn undo_len(app: &App) -> usize {
+            app.session.history().undo_len()
+        }
+
+        fn redo_len(app: &App) -> usize {
+            app.session.history().redo_len()
+        }
+
+        /// A built-in of the test plugin's, as listed (or not) with `key`.
+        fn built_in(name: &str, key: &str) -> presets::Preset {
+            presets::Preset {
+                name: name.into(),
+                kind: presets::LocationKind::Plugin,
+                path: None,
+                key: Some(key.into()),
+                plugins: Vec::new(),
+                category: "Built-in".into(),
+                creators: Vec::new(),
+                features: Vec::new(),
+                flags: 0,
+            }
+        }
+
+        // A preset the plugin took while reporting a problem (on_error in a call that returned
+        // true): loaded as one step, and the user told of the preset, not of a failed plugin.
+        #[test]
+        fn a_problem_reported_with_a_loaded_preset_is_said_of_the_preset() {
+            let case = &loads()["warned"];
+            let (mut app, mut player, _) = presets_app("warned", "p47_sine.json");
+            let preset = built_in(
+                case["name"].as_str().expect("name"),
+                case["key"].as_str().expect("key"),
+            );
+            app.load_preset(SINE, &preset);
+            settle(&mut app, &mut player);
+            assert_eq!(state(&app, SINE).as_deref(), case["after"].as_str());
+            assert_eq!(undo_len(&app), 1);
+            assert_eq!(app.notice.as_deref(), case["notice"].as_str());
+        }
+
+        // A load waiting when another document opens (here the
+        // same file again, so channel 1 plays the same plugin) is dropped with its mark; the
+        // new document gets no step and stays saved.
+        #[test]
+        fn another_document_drops_the_loads_waiting() {
+            let (mut app, mut player, _) = presets_app("switch", "p47_sine.json");
+            let _ = app.update(Message::PluginPreset(PluginPresetMessage::Open(SINE)));
+            load(&mut app, SINE, "Built-in", "Later");
+            settle(&mut app, &mut player);
+            assert!(app.preset_mark(SINE).is_some(), "marked while it waits");
+            let path = Path::new(FIXTURES).join("p47_sine.json");
+            let opened = project_file::open(&path).expect("opens");
+            assert!(app.install(opened, Document::saved_at(&path)));
+            std::thread::sleep(crate::app::presets::LOAD_WAIT);
+            for _ in 0..3 {
+                app.plugin_tick();
+                std::thread::sleep(CAPTURE_DELAY + Duration::from_millis(10));
+            }
+            assert_eq!(state(&app, SINE), None);
+            assert_eq!(undo_len(&app), 0, "no step the user never made");
+            assert!(!app.session.is_dirty(), "the opened document is as saved");
+            assert_eq!(app.preset_mark(SINE), None);
+            assert_eq!(app.notice, None);
+        }
+
+        // Spec 3.9, on the fetched Surge XT (it once lost the redo here): its factory patch
+        // Leads/µcomputer loads as one step; its audio runs (the song's note); undo gives the
+        // document no state again and keeps its redo, though Surge says it changed when its
+        // audio next runs (its initial state, captured, is no step); redo gives the patch back.
+        #[test]
+        fn surge_loads_a_patch_as_one_step_and_its_undo_keeps_the_redo() {
+            let test = "surge_loads_a_patch_as_one_step_and_its_undo_keeps_the_redo";
+            let target = test_plugin_file();
+            let target = target.parent().and_then(Path::parent).expect("target dir");
+            let surge = target.join("surge/linux-x86_64");
+            if !surge.join("Surge XT.clap").is_file() {
+                let line = format!(
+                    "SKIPPED {test} [surge/linux-x86_64]: Surge XT is not fetched \
+                     (scripts/fetch-surge.sh)\n"
+                );
+                print!("{line}");
+                if let Some(file) = std::env::var_os("DAWSOME_SKIPPED_TESTS") {
+                    use std::io::Write;
+                    std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(file)
+                        .and_then(|mut file| file.write_all(line.as_bytes()))
+                        .expect("the skipped tests' file");
+                }
+                return;
+            }
+            let text = std::fs::read_to_string(Path::new(FIXTURES).join("p47_expected.json"))
+                .expect("answers");
+            let answers = serde_json::from_str::<Value>(&text).expect("JSON")["surge"].clone();
+            let host = Host {
+                clap: ClapHost::new(catalogue_of(surge.join("Surge XT.clap"))),
+                ..Host::offline()
+            };
+            let project = Path::new(FIXTURES).join(answers["project"].as_str().expect("p"));
+            let (mut app, mut player) = app_hosted(&project, host);
+            settle(&mut app, &mut player);
+            assert_eq!((state(&app, SINE), undo_len(&app)), (None, 0));
+            let patch = surge
+                .join("SurgeXTData/patches_factory")
+                .join(answers["non_ascii"].as_str().expect("patch"));
+            let preset = presets::Preset {
+                name: answers["non_ascii_name"].as_str().expect("name").into(),
+                kind: presets::LocationKind::File,
+                path: Some(patch.to_str().expect("UTF-8").into()),
+                key: Some(String::new()),
+                plugins: Vec::new(),
+                category: answers["non_ascii_category"].as_str().expect("c").into(),
+                creators: Vec::new(),
+                features: Vec::new(),
+                flags: 0,
+            };
+            app.load_preset(SINE, &preset);
+            settle(&mut app, &mut player);
+            assert_eq!(app.notice, None, "loaded");
+            let loaded = state(&app, SINE).expect("the patch's state");
+            assert_eq!(undo_len(&app), 1, "one step");
+            // Its audio runs: the song's note played, then stopped.
+            let play = |app: &mut App, player: &mut Player| {
+                let _ = app.update(Message::Play);
+                for _ in 0..48 {
+                    player.process(&mut [[0.0; 2]; 512]);
+                    app.plugin_tick();
+                }
+                let _ = app.update(Message::Stop);
+                settle(app, player);
+            };
+            play(&mut app, &mut player);
+            assert_eq!(undo_len(&app), 1, "its audio made no step");
+            let _ = app.update(Message::Undo);
+            settle(&mut app, &mut player);
+            // Surge says it changed once its audio runs after the undo's state load.
+            play(&mut app, &mut player);
+            for _ in 0..2 {
+                settle(&mut app, &mut player);
+            }
+            println!(
+                "{test}: after the undo, undo {} redo {} state {:?} chars",
+                undo_len(&app),
+                redo_len(&app),
+                state(&app, SINE).map(|state| state.len())
+            );
+            assert_eq!(state(&app, SINE), None, "undo: no state again");
+            assert_eq!(
+                (undo_len(&app), redo_len(&app)),
+                (0, 1),
+                "the undo kept its redo"
+            );
+            let _ = app.update(Message::Redo);
+            settle(&mut app, &mut player);
+            assert_eq!(state(&app, SINE).as_deref(), Some(loaded.as_str()), "redo");
+        }
     }
 }

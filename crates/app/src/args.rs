@@ -23,7 +23,8 @@ pub const USAGE: &str = "usage: dawsome-app [[--load] <project.dawsome|project.j
                    [--window-size <W>x<H>] [--window-position <X>,<Y>]
                    [--panels <list>] [--pop-out <list>] [--song] [--device-rate <Hz>]
                    [--plugin-path <dir>].. [--cache <file>] [--stream-threshold <frames>]
-                   [--browser-root <dir>] [--cache-dir <dir>] [--midi-ports none|<names>]
+                   [--browser-root <dir>] [--cache-dir <dir>] [--vst3-preset-path <dir>]...
+                   [--midi-ports none|<names>]
                    [--midi-out-ports none|<names>]
                    [--screenshot <out.png> --screenshot-after <ms>
                    [--screenshot-window main|instrument|settings|help|meters|params
@@ -32,9 +33,12 @@ pub const USAGE: &str = "usage: dawsome-app [[--load] <project.dawsome|project.j
                    [--quit-after <ms>] [--null-output] [--rehearse <events.json>]
                    [--zoom <percent>] [--theme graphite|slate|gilt|garnet|fjord]
                    [--accent <#RRGGBB>] [--note-color <#RRGGBB>] [--roll-scale <scale>]
+                   [--chord-window] [--arpeggiate-window] [--strum-window] [--notes-menu]
                    [--open-picker instrument|effect] [--dump-picker <file>]
                    [--open-plugin channel:<id>|effect:<id>]
                    [--open-params channel:<id>|effect:<id>] [--dump-params <file>]
+                   [--open-presets channel:<id>|effect:<id> [--preset-filter <text>]]
+                   [--load-preset <slot>:<category>/<name>] [--dump-presets <file>]
                    [--play | --play-roll] [--stats]
                    [--open-adder] [--hints on|off] [--open-instrument channel:<id>]
                    [--library-preview <set.sfz>] [--show export|export-report|edit-menu
@@ -100,6 +104,14 @@ pub const USAGE: &str = "usage: dawsome-app [[--load] <project.dawsome|project.j
                  alone: the settings file is never written
   --roll-scale   (a scripted window) the piano roll's scale at start, as its Scale chooser
                  chooses it: its name, a hyphen for each space (minor-pentatonic), or off
+  --chord-window (a scripted window) the piano roll's Chord window open at start, on the
+                 selected channel's notes, with its first choice (in the key, a triad)
+  --arpeggiate-window (a scripted window) the piano roll's Arpeggiate window open at
+                 start, on the selected channel's notes, with its first choice (Up, 1/16, 50 %)
+  --strum-window (a scripted window) the piano roll's Strum window open at start, on the
+                 selected channel's notes, with its first choice (Low to high, 4 ticks)
+  --notes-menu   (a scripted window) the piano roll's notes menu open at start, under its
+                 strip's Notes button
   --quit-after   (a scripted window) close the window this many milliseconds after start
   --midi-ports   list these MIDI input ports, comma-separated, or none, in place of the
                  system's, and connect nothing (a headless check)
@@ -134,7 +146,15 @@ pub const USAGE: &str = "usage: dawsome-app [[--load] <project.dawsome|project.j
   --cache-dir    keep stretched audio clips here (default: dawsome/stretch in the user's cache
                  folder for the window and --play-to, as dawsome render; in memory only for
                  scripted runs)
+  --vst3-preset-path  list VST3 preset files from this folder (which holds
+                 <vendor>/<plugin name>/) instead of the standard ones; repeatable
   --save-to      with --play-to: write the project, with what the render added, there
+  --load-preset  load a preset into a plugin as the window does (one undo step), a CLAP
+                 plugin's own or a VST3 .vstpreset file, given as channel:<id>:<category>/<name>
+                 or effect:<id>:<category>/<name>, the category as the preset list heads it
+                 with / for ›: with --play-to before
+                 playing (warning and failing when the plugin did not take it), else in the
+                 window once the plugin's preset list is open
   --song         start in song mode: play the playlist instead of the first pattern
   --device-rate  open the audio device at this rate, resampling when it is not the project's
   --play-to      play the project into a WAV file instead of the audio device, with no window
@@ -155,6 +175,13 @@ pub const USAGE: &str = "usage: dawsome-app [[--load] <project.dawsome|project.j
                  without a window of its own opens the parameter window
   --open-params  open a plugin channel's or effect's parameter window at start, as its menu's
                  Parameters… does (a headless check)
+  --open-presets  open a plugin channel's or effect's parameter window at start on its
+                 Presets page, as its menu's Presets… does (a headless check)
+  --preset-filter  with --open-presets: type this in the Presets page's filter box
+  --dump-presets  with --quit-after: as the run quits, write the Presets page of the parameter
+                 window's plugin (or --load-preset's) to a file: its list as shown (or what
+                 it says in place of one), its footer, the marked preset, the undo steps and
+                 the notice (a headless check)
   --dump-params  write the parameter window --open-plugin or --open-params opens to a file: its
                  title, then each row's name, a tab and its value's text (a headless check)
   --play         start playing at start (a headless check)
@@ -430,7 +457,7 @@ fn take_choice<T>(
     Ok(Some(chosen))
 }
 
-/// Takes `--settings-page general|keys|theme` out of `raw`: the Settings window's page a
+/// Takes `--settings-page general|keys|theme|music` out of `raw`: the Settings window's page a
 /// scripted run opens on (with `--panels settings`, which opens the window, for its screenshot).
 pub fn take_settings_page(
     raw: &mut Vec<String>,
@@ -438,7 +465,7 @@ pub fn take_settings_page(
     take_choice(
         raw,
         "--settings-page",
-        "general, keys or theme",
+        "general, keys, theme or music",
         crate::ui::settings_layout::SettingsPage::from_name,
     )
 }
@@ -672,6 +699,38 @@ pub fn take_midi_monitor(raw: &mut Vec<String>) -> Result<Option<String>, ArgsEr
     )
 }
 
+/// Takes `--chord-window` out of `raw`, leaving the rest in their order: whether it was there.
+/// Why apart from [`Extras`] and [`Shown`]: tests pin that struct field by field and `--show`'s
+/// list of values word by word.
+pub fn take_chord_window(raw: &mut Vec<String>) -> bool {
+    take_switch(raw, "--chord-window")
+}
+
+/// Takes `--arpeggiate-window` out of `raw` as [`take_chord_window`] takes its switch.
+pub fn take_arpeggiate_window(raw: &mut Vec<String>) -> bool {
+    take_switch(raw, "--arpeggiate-window")
+}
+
+/// Takes `--strum-window` out of `raw` as [`take_chord_window`] takes its switch.
+pub fn take_strum_window(raw: &mut Vec<String>) -> bool {
+    take_switch(raw, "--strum-window")
+}
+
+/// Takes `--notes-menu` (the piano roll's notes menu open at start, under its strip's Notes
+/// button) out of `raw` as [`take_chord_window`] takes its switch.
+pub fn take_notes_menu(raw: &mut Vec<String>) -> bool {
+    take_switch(raw, "--notes-menu")
+}
+
+/// Takes the switch `flag` out of `raw`, leaving the rest in their order: whether it was there.
+fn take_switch(raw: &mut Vec<String>, flag: &str) -> bool {
+    let Some(at) = raw.iter().position(|word| word == flag) else {
+        return false;
+    };
+    raw.remove(at);
+    true
+}
+
 /// Takes `--library-preview <set.sfz>` out of `raw`, leaving the rest in their order. Why apart
 /// from [`Extras`]: a test pins that struct field by field.
 pub fn take_library_preview(raw: &mut Vec<String>) -> Result<Option<PathBuf>, ArgsError> {
@@ -726,6 +785,9 @@ pub struct Args {
     pub browser_root: Option<PathBuf>,
     /// Where stretched clips are kept, instead of the user's cache.
     pub cache_dir: Option<PathBuf>,
+    /// `--vst3-preset-path`, each given: the folders VST3 preset files are listed from; none
+    /// means the standard ones.
+    pub vst3_presets: Vec<PathBuf>,
     /// MIDI input port names to list in place of the system's ports, which then are never
     /// opened.
     pub midi_ports: Option<Vec<String>>,
@@ -756,6 +818,8 @@ pub struct PluginFlags {
 pub enum ArgsError {
     #[error("unknown argument {0:?}")]
     Unknown(String),
+    #[error("{0} needs {1}")]
+    Without(&'static str, &'static str),
     #[error("{0} needs a value")]
     MissingValue(String),
     #[error("{0} was given twice")]
@@ -825,15 +889,20 @@ impl Args {
         let mut open_plugin = None;
         let mut open_params = None;
         let mut dump_params = None;
+        let mut open_presets = None;
+        let mut preset_filter = None;
+        let mut dump_presets = None;
         let mut stream_threshold = None;
         let mut browser_root = None;
         let mut record = None;
         let mut count_in = None;
         let mut save_to = None;
+        let mut load_preset = None;
         let mut quantize = None;
         let mut midi_events = None;
         let mut dump_notes_at = None;
         let mut cache_dir = None;
+        let mut vst3_presets = Vec::new();
         let mut midi_ports = None;
         let mut midi_out_ports = None;
         let mut midi_out_log = None;
@@ -903,6 +972,11 @@ impl Args {
                 "--dump-picker" => set(&mut dump_picker, &flag, PathBuf::from(value?))?,
                 "--open-plugin" => set(&mut open_plugin, &flag, parse_owner(&flag, value?)?)?,
                 "--open-params" => set(&mut open_params, &flag, parse_owner(&flag, value?)?)?,
+                "--open-presets" => {
+                    set(&mut open_presets, &flag, parse_owner(&flag, value?)?)?;
+                }
+                "--preset-filter" => set(&mut preset_filter, &flag, value?)?,
+                "--dump-presets" => set(&mut dump_presets, &flag, PathBuf::from(value?))?,
                 "--dump-params" => set(&mut dump_params, &flag, PathBuf::from(value?))?,
                 "--stream-threshold" => {
                     set(&mut stream_threshold, &flag, parse_frames(&flag, value?)?)?;
@@ -911,10 +985,12 @@ impl Args {
                 "--record" => set(&mut record, &flag, parse_record(&flag, value?)?)?,
                 "--count-in" => set(&mut count_in, &flag, parse_count_in(&flag, value?)?)?,
                 "--save-to" => set(&mut save_to, &flag, PathBuf::from(value?))?,
+                "--load-preset" => set(&mut load_preset, &flag, parse_preset(&flag, value?)?)?,
                 "--quantize" => set(&mut quantize, &flag, parse_switch(&flag, value?)?)?,
                 "--midi-events" => set(&mut midi_events, &flag, PathBuf::from(value?))?,
                 "--dump-notes-at" => set(&mut dump_notes_at, &flag, parse_call(&flag, value?)?)?,
                 "--cache-dir" => set(&mut cache_dir, &flag, PathBuf::from(value?))?,
+                "--vst3-preset-path" => vst3_presets.push(PathBuf::from(value?)),
                 "--midi-ports" => set(&mut midi_ports, &flag, parse_ports(&flag, value?)?)?,
                 "--midi-out-ports" => {
                     set(&mut midi_out_ports, &flag, parse_ports(&flag, value?)?)?;
@@ -957,6 +1033,17 @@ impl Args {
                 return Err(ArgsError::WithoutPlayTo(flag));
             }
         }
+        if preset_filter.is_some() && open_presets.is_none() {
+            return Err(ArgsError::Without("--preset-filter", "--open-presets"));
+        }
+        if dump_presets.is_some() && quit_after.is_none() {
+            return Err(ArgsError::Without("--dump-presets", "--quit-after"));
+        }
+        // A preset loaded before an offline render, or in the window.
+        let (load_preset, window_preset) = match play_to {
+            Some(_) => (load_preset, None),
+            None => (None, load_preset),
+        };
         let play_to = match (play_to, bars) {
             (Some(out), bars) => {
                 let window_flag = [
@@ -971,6 +1058,9 @@ impl Args {
                     (open_plugin.is_some(), "--open-plugin"),
                     (open_params.is_some(), "--open-params"),
                     (dump_params.is_some(), "--dump-params"),
+                    (open_presets.is_some(), "--open-presets"),
+                    (preset_filter.is_some(), "--preset-filter"),
+                    (dump_presets.is_some(), "--dump-presets"),
                     (browser_root.is_some(), "--browser-root"),
                     (midi_ports.is_some(), "--midi-ports"),
                     (midi_out_ports.is_some(), "--midi-out-ports"),
@@ -1030,9 +1120,11 @@ impl Args {
                     quantize: quantize.unwrap_or(true),
                     count_in: count_in.unwrap_or(true),
                     save_to,
+                    load_preset,
                     stream_threshold,
                     midi_events,
                     cache_dir: cache_dir.clone(),
+                    vst3_presets: vst3_presets.clone(),
                     dump_notes_at,
                     midi_out_log,
                 })
@@ -1052,6 +1144,7 @@ impl Args {
             stream_threshold,
             browser_root,
             cache_dir,
+            vst3_presets,
             midi_ports,
             midi_out_ports,
             song: song.unwrap_or(false),
@@ -1064,6 +1157,10 @@ impl Args {
                 open_plugin,
                 open_params,
                 dump_params,
+                open_presets,
+                preset_filter,
+                load_preset: window_preset,
+                dump_presets,
                 play: play.unwrap_or(false),
                 play_roll: play_roll.unwrap_or(false),
                 rehearse,
@@ -1094,6 +1191,29 @@ fn parse_owner(flag: &str, value: String) -> Result<ProcessorOwner, ArgsError> {
         }
     });
     owner.ok_or_else(|| bad_value(flag, "channel:<id> or effect:<id>", value))
+}
+
+/// `channel:<id>:<category>/<name>` or `effect:<id>:<category>/<name>`.
+fn parse_preset(flag: &str, value: String) -> Result<crate::play_to::PresetPick, ArgsError> {
+    let wanted = "channel:<id>:<category>/<name> or effect:<id>:<category>/<name>";
+    let split = value
+        .match_indices(':')
+        .nth(1)
+        .map(|(at, _)| value.split_at(at));
+    let Some((owner, preset)) = split else {
+        return Err(bad_value(flag, wanted, value));
+    };
+    let (Ok(owner), Some((category, name))) = (
+        parse_owner(flag, owner.to_owned()),
+        preset[1..].rsplit_once('/'),
+    ) else {
+        return Err(bad_value(flag, wanted, value));
+    };
+    Ok(crate::play_to::PresetPick {
+        owner,
+        category: category.to_owned(),
+        name: name.to_owned(),
+    })
 }
 
 /// `instrument` or `effect`.
@@ -1850,6 +1970,7 @@ mod tests {
                 stream_threshold: None,
                 browser_root: None,
                 cache_dir: None,
+                vst3_presets: Vec::new(),
                 midi_ports: None,
                 midi_out_ports: None,
                 song: false,
@@ -1866,6 +1987,10 @@ mod tests {
                     open_plugin: None,
                     open_params: None,
                     dump_params: None,
+                    open_presets: None,
+                    preset_filter: None,
+                    load_preset: None,
+                    dump_presets: None,
                     play: false,
                     play_roll: false,
                     rehearse: None,
@@ -1970,9 +2095,11 @@ mod tests {
                 quantize: true,
                 count_in: true,
                 save_to: None,
+                load_preset: None,
                 stream_threshold: None,
                 midi_events: None,
                 cache_dir: None,
+                vst3_presets: Vec::new(),
                 dump_notes_at: None,
                 midi_out_log: None,
             })
@@ -2113,9 +2240,11 @@ mod tests {
                 quantize: true,
                 count_in: true,
                 save_to: None,
+                load_preset: None,
                 stream_threshold: None,
                 midi_events: None,
                 cache_dir: None,
+                vst3_presets: Vec::new(),
                 dump_notes_at: None,
                 midi_out_log: None,
             })
@@ -2631,12 +2760,16 @@ mod tests {
             take_settings_page(&mut words("--settings-page theme")),
             Ok(Some(SettingsPage::Theme))
         );
+        assert_eq!(
+            take_settings_page(&mut words("--settings-page music")),
+            Ok(Some(SettingsPage::Music))
+        );
         assert_eq!(take_settings_page(&mut words("--load a.json")), Ok(None));
         assert_eq!(
             take_settings_page(&mut words("--settings-page audio")),
             Err(bad_value(
                 "--settings-page",
-                "general, keys or theme",
+                "general, keys, theme or music",
                 "audio".to_owned()
             ))
         );

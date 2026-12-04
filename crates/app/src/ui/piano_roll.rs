@@ -40,7 +40,8 @@ use crate::ui::piano_layout::{
 };
 use crate::ui::pop_out;
 use crate::ui::roll::{
-    NoteEdit, QuantizeForm, QuantizeMessage, Roll, RollMessage, MENU_FROM_RIGHT,
+    ArpMessage, ChordMessage, HelperForm, NoteEdit, QuantizeForm, QuantizeMessage, Roll,
+    RollMessage, StrumMessage,
 };
 use crate::ui::scale::{Root, Scale, ScaleMode};
 use crate::ui::scroll::{self, Scrollbar};
@@ -108,6 +109,8 @@ pub struct PianoRoll<'a> {
     pub menu_foot: f32,
     /// The Quantize dialog's choice while it is open: the grid previews it.
     pub quantize: Option<QuantizeForm>,
+    /// The other helper window open (Chord…) with its choice: the grid previews it too.
+    pub helper: Option<HelperForm>,
     /// Whether the roll is in the stack, where its strip ends with the pop-out button
     /// ([`crate::ui::pop_out`]); in its own window it is not.
     pub docked: bool,
@@ -119,11 +122,43 @@ pub struct PianoRoll<'a> {
 }
 
 /// The notes menu's width: its longest row, "Chop at snap", and a margin.
-pub const NOTE_MENU_WIDTH: f32 = MENU_FROM_RIGHT - 2.0 * menu::PADDING - 12.0;
+pub const NOTE_MENU_WIDTH: f32 = 156.0;
+
+/// What the notes menu's rows need to say which of them act: whether notes are selected, the
+/// clipboard holds notes and the roll has a scale or key; and the window's foot it keeps clear
+/// of.
+#[derive(Debug, Clone, Copy)]
+struct NotesMenu {
+    selected: bool,
+    clipboard: bool,
+    keyed: bool,
+    foot: f32,
+}
+
+impl NotesMenu {
+    /// The menu's panel: a row per one of `rows` ([`NoteRow::ALL`] or
+    /// [`NoteRow::ON_BUTTON`]), scrolling when the window is shorter.
+    fn panel<'a>(self, rows: &[NoteRow]) -> Element<'a, Message> {
+        let rows = rows.iter().map(|&row| {
+            let message = note_row_message(row, self.selected, self.clipboard, self.keyed);
+            hover_area(
+                menu::row(row.label(), message),
+                Hover::Menu(MenuRow::Notes(row)),
+            )
+        });
+        menu::scrolling_panel(column(rows), NOTE_MENU_WIDTH)
+    }
+}
 
 /// The message a notes menu row sends; none when it would do nothing (Cut, Copy and Delete
-/// with nothing selected, Paste with an empty clipboard).
-pub fn note_row_message(row: NoteRow, selected: bool, clipboard: bool) -> Option<Message> {
+/// with nothing selected, Paste with an empty clipboard, the scale steps with no scale or key:
+/// `keyed` false).
+pub fn note_row_message(
+    row: NoteRow,
+    selected: bool,
+    clipboard: bool,
+    keyed: bool,
+) -> Option<Message> {
     let edit = |edit| Some(Message::NoteEdit(edit));
     match row {
         NoteRow::Cut if selected => edit(NoteEdit::Cut),
@@ -133,6 +168,12 @@ pub fn note_row_message(row: NoteRow, selected: bool, clipboard: bool) -> Option
         NoteRow::Cut | NoteRow::Copy | NoteRow::Paste | NoteRow::Delete => None,
         NoteRow::Duplicate => edit(NoteEdit::Duplicate),
         NoteRow::Quantize => Some(Message::Quantize(QuantizeMessage::Open)),
+        NoteRow::Chord => Some(Message::Chord(ChordMessage::Open)),
+        NoteRow::Arpeggiate => Some(Message::Arpeggiate(ArpMessage::Open)),
+        NoteRow::Strum => Some(Message::Strum(StrumMessage::Open)),
+        NoteRow::ScaleUp if keyed => edit(NoteEdit::ScaleStep(true)),
+        NoteRow::ScaleDown if keyed => edit(NoteEdit::ScaleStep(false)),
+        NoteRow::ScaleUp | NoteRow::ScaleDown => None,
         NoteRow::Chop => edit(NoteEdit::Chop),
         NoteRow::Glue => edit(NoteEdit::Glue),
         NoteRow::Legato => edit(NoteEdit::Legato),
@@ -410,6 +451,8 @@ struct Strip<'a> {
     /// The roll's Fold: rows only for the keys that hold notes (and the scale's).
     rows_folded: bool,
     menu_open: bool,
+    /// The notes menu while the Notes button opened it: it hangs under the button.
+    button_menu: Option<NotesMenu>,
     player: RollPlayer,
     /// The velocity a drag in the lane sets, while one does.
     velocity: Option<u8>,
@@ -549,6 +592,14 @@ impl<'a> Strip<'a> {
         .padding(BUTTON_PADDING)
         .style(style::tool_button(self.menu_open))
         .on_press(Message::Roll(RollMessage::MenuButton));
+        // The menu under the button from its left edge, as the choosers' lists hang (above it
+        // when it fits only there; else on the side with more room, its rows scrolling).
+        let foot = self.button_menu.map_or(0.0, |menu| menu.foot);
+        let notes = menu::under(
+            notes,
+            self.button_menu.map(|menu| menu.panel(&NoteRow::ON_BUTTON)),
+            foot,
+        );
         let mut groups = row![
             group(snap_and_length),
             switches,
@@ -691,6 +742,11 @@ impl<'a> PianoRoll<'a> {
             scale: self.roll.scale,
             rows_folded: self.roll.fold,
             menu_open: self.roll.menu.is_some(),
+            button_menu: self
+                .roll
+                .menu_on_button
+                .then(|| self.notes_menu_rows())
+                .filter(|_| self.roll.menu.is_some()),
             player: self.player,
             velocity: self.roll.dragged_velocity(),
             recording: self.recording_notes,
@@ -700,21 +756,23 @@ impl<'a> PianoRoll<'a> {
         column![strip, ruler, grid, bar, lane].into()
     }
 
-    /// The notes menu where it was opened, on the window's top layer: a row per
-    /// [`NoteRow::ALL`].
+    /// What the notes menu's rows act on now.
+    fn notes_menu_rows(&self) -> NotesMenu {
+        NotesMenu {
+            selected: !self.roll.selection.is_empty(),
+            clipboard: self.clipboard,
+            keyed: self.roll.chord_scale(self.project.key).is_some(),
+            foot: self.menu_foot,
+        }
+    }
+
+    /// The notes menu where a right press opened it, on the window's top layer (the strip puts
+    /// the one its button opened under the button).
     fn notes_menu(&self) -> Option<Element<'a, Message>> {
-        let at = self.roll.menu?;
-        let selected = !self.roll.selection.is_empty();
-        let rows = NoteRow::ALL.map(|row| {
-            let message = note_row_message(row, selected, self.clipboard);
-            hover_area(
-                menu::row(row.label(), message),
-                Hover::Menu(MenuRow::Notes(row)),
-            )
-        });
-        let panel = menu::panel(column(rows), NOTE_MENU_WIDTH);
+        let at = self.roll.menu.filter(|_| !self.roll.menu_on_button)?;
+        let rows = self.notes_menu_rows();
         Some(
-            pin(menu::floating(panel, self.menu_foot))
+            pin(menu::floating(rows.panel(&NoteRow::ALL), rows.foot))
                 .x(at.x)
                 .y(at.y)
                 .into(),
@@ -722,17 +780,29 @@ impl<'a> PianoRoll<'a> {
     }
 
     /// The channel's notes as they would be if the held drag were released now, or the open
-    /// Quantize dialog applied; and, for the dialog, the notes it takes out, where they are now.
+    /// helper window (Quantize, Chord…) applied; and, for a window, the notes it takes out,
+    /// where they are now.
     fn shown_notes(&self, target: &Target) -> (Vec<Shown>, Vec<Note>) {
         let quantizing = || {
             let (change, selection) = self.roll.quantize_preview(target, self.quantize?)?;
             Some((change, selection, true))
         };
+        let helping = || {
+            let previewed = match self.helper? {
+                HelperForm::Chord(form) => {
+                    self.roll.chord_preview(target, form, self.project.key)?
+                }
+                HelperForm::Arpeggiate(arp) => self.roll.arpeggio_preview(target, arp)?,
+                HelperForm::Strum(strum) => self.roll.strum_preview(target, strum)?,
+            };
+            Some((previewed.change.clone(), previewed.selection.clone(), true))
+        };
         let preview = self
             .roll
             .preview(target, self.modifiers)
             .map(|(change, selection)| (change, selection, false))
-            .or_else(quantizing);
+            .or_else(quantizing)
+            .or_else(helping);
         let Some((change, selection, quantize)) = preview else {
             let shown = target
                 .channel_notes()

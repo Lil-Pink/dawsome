@@ -16,22 +16,34 @@
 //! same way. Why a seed is passed over while a kept part is chords, a bass or a melody: the new
 //! seed must pick the progression the kept part was written over, or the parts clash.
 //!
+//! With the genre's sounds ([`jam_sounds`]) the Jam adds the genre's band to the rack (a channel
+//! per part, one undo step), and a new genre swaps the sets of the rows that follow it; Close
+//! takes the channels it added back off while nothing plays on them and they are as it left them
+//! ([`App::close_jam_window`]); after every edit it reads them back from the document
+//! ([`App::reconcile_jam`]).
+//!
 //! The project's key, which a Jam writes in, is also set on Settings' Music page
 //! ([`App::project_key_message`]); the piano roll veils the keys outside it.
 
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use dawsome_engine::edit::{takes, Edit};
+use dawsome_engine::edit::{takes, Edit, StateId};
 use dawsome_engine::jam::{
     self, Articulation, DrumMap, Genre, JamChannel, JamPattern, JamRequest, Role, Voice,
 };
-use dawsome_engine::project::{Channel, ChannelId, ChannelKind, PatternId};
+use dawsome_engine::project::{
+    Channel, ChannelId, ChannelKind, PatternId, SliceMode, Sound, SoundSource,
+};
 use dawsome_engine::time::{MeterUnit, Ticks, SWING_RANGE};
 use iced::{window, Element, Point, Size, Task};
 
 use super::instrument::pop_out_level;
+use super::library::one_step;
 use super::{App, Message, WindowChange};
 use crate::desktop::{self, PopOut};
+use crate::jam_sounds;
+use crate::sets;
 use crate::ui::jam::{
     AddChoice, ChannelChoice, JamMessage, JamPage, JamRow, KeyRoot, PromptRow, RoleName,
 };
@@ -78,6 +90,8 @@ const FIRST_KEY: jam::KeySignature = jam::KeySignature {
 pub(super) struct Jam {
     /// The prompt over the main window, while it shows: the rack's channels.
     pub prompt: Option<Vec<PromptRow>>,
+    /// The prompt's "Use the genre's sounds", ticked or not, when the genre's sounds ship.
+    pub prompt_sounds: Option<bool>,
     /// The Jam window's session, while it is open.
     pub session: Option<JamSession>,
     /// Its own window while it is open or opening.
@@ -89,17 +103,22 @@ pub(super) struct Jam {
     /// The seed the next roll takes when it is not 0, the rolls after it counting on (a
     /// scripted run's, a test's); 0, every roll takes a fresh one from the clock.
     pub next_seed: u64,
+    /// A scripted `--show jam` (false) or `--show jam-window` (true) waiting for the shipped
+    /// sets to be found, which decide whether the genre's sounds are offered.
+    pub show_waiting: Option<bool>,
 }
 
 impl Jam {
     pub fn new() -> Self {
         Self {
             prompt: None,
+            prompt_sounds: None,
             session: None,
             window: None,
             place: (crate::ui::jam::WINDOW_SIZE, None),
             above: false,
             next_seed: 0,
+            show_waiting: None,
         }
     }
 }
@@ -128,6 +147,30 @@ pub(super) struct JamSession {
     pub rolled_tempo: Option<dawsome_engine::time::MilliBpm>,
     /// Why the last roll was refused.
     pub refused: Option<String>,
+    /// "Genre's sounds": a new genre swaps the sets of the rows that follow it.
+    pub genre_sounds: bool,
+    /// The channels this Jam added with the genre's sounds that are on the rack now.
+    pub added: Vec<BandChannel>,
+    /// The channels it added that an undo or a removal took off the rack: back in `added` when
+    /// the document returns to a state they were seen in (a redo, an undo of the removal), never
+    /// for another channel given the same id since.
+    pub gone: Vec<BandChannel>,
+}
+
+/// A channel a Jam added with the genre's sounds.
+#[derive(Clone)]
+pub(super) struct BandChannel {
+    pub id: ChannelId,
+    /// The part it was added for.
+    pub part: RoleName,
+    /// Every set (as the project names it) the Jam gave it: its row follows the genre while the
+    /// channel plays one of them, whichever an undo or a redo left it on.
+    pub sets: Vec<PathBuf>,
+    /// The channel as each of the Jam's own edits left it while nothing else had changed it:
+    /// Close takes it off only while it is one of these.
+    pub made: Vec<Channel>,
+    /// The document's states it was on the rack in as the Jam's.
+    pub seen: Vec<StateId>,
 }
 
 /// The part `channel` fills in a Jam by what it plays, if one is found: a drum set's channel
@@ -211,7 +254,7 @@ impl App {
                 project.ppq
             ));
         }
-        if project.channels.is_empty() {
+        if project.channels.is_empty() && !self.genre_band_offered() {
             return Some("The rack is empty: add an instrument to jam with".to_owned());
         }
         None
@@ -278,8 +321,21 @@ impl App {
                     row.joined = true;
                 });
             }
+            JamMessage::PromptSounds(on) => {
+                self.jam.prompt_sounds = self.jam.prompt_sounds.map(|_| on);
+            }
             JamMessage::Next => self.open_jam_window(),
             JamMessage::Cancel => self.jam.prompt = None,
+            JamMessage::Genre(genre) => {
+                self.jam_setting(JamMessage::Genre(genre));
+                self.apply_band(false);
+            }
+            JamMessage::GenreSounds(on) => {
+                if let Some(session) = self.jam.session.as_mut() {
+                    session.genre_sounds = on;
+                }
+                self.apply_band(true);
+            }
             JamMessage::Close => self.close_jam_window(),
             JamMessage::ProjectRoot(root) => self.set_project_root(root),
             JamMessage::ProjectScale(scale) => {
@@ -398,17 +454,22 @@ impl App {
                     joined: role.is_some(),
                 }
             })
-            .collect();
+            .collect::<Vec<_>>();
+        // On by default when nothing on the rack has a part to play.
+        self.jam.prompt_sounds = self
+            .genre_band_offered()
+            .then(|| rows.iter().all(|row| row.role.is_none()));
         self.jam.prompt = Some(rows);
     }
 
     /// The prompt's Next: the Jam window opens on the channels ticked with a part, in the rack's
     /// order, at the genre's settings and the project's key (A minor without one), placed over the
-    /// Library's column.
+    /// Library's column; with the genre's sounds ticked, their band is put in ([`App::apply_band`]).
     fn open_jam_window(&mut self) {
         let Some(rows) = self.jam.prompt.take() else {
             return;
         };
+        let sounds = self.jam.prompt_sounds.take() == Some(true);
         let channels: Vec<JamRow> = rows
             .into_iter()
             .filter(|row| row.joined)
@@ -419,10 +480,11 @@ impl App {
                     role: row.role?,
                     locked: false,
                     pending: false,
+                    follows: false,
                 })
             })
             .collect();
-        if channels.is_empty() {
+        if channels.is_empty() && !sounds {
             return;
         }
         let genre = Genre::LoFi;
@@ -451,12 +513,342 @@ impl App {
             seed_typed: false,
             rolled_tempo: None,
             refused: None,
+            genre_sounds: sounds,
+            added: Vec::new(),
+            gone: Vec::new(),
         });
+        self.apply_band(true);
     }
 
-    /// Closes the Jam window, leaving what it rolled: its X, Esc in it, Close.
+    /// Closes the Jam window, leaving what it rolled: its X, Esc in it, Close. The channels it
+    /// added that nothing plays on and that are as it left them go with it
+    /// ([`App::remove_unused_band`]).
     pub(super) fn close_jam_window(&mut self) {
-        self.jam.session = None;
+        if let Some(session) = self.jam.session.take() {
+            self.remove_unused_band(&session.added);
+        }
+    }
+
+    /// The channels a Jam added (`added`) that are exactly as it left them (one of each's
+    /// `made`: its set, name, sound, volume, pan, mute, routing and every other setting) and
+    /// that no note in any pattern and no automation names, taken off the rack in one undo step:
+    /// given back their ids, newest first, so the project is as it was before they came, or,
+    /// where a channel came after them, deleted. Why only those: a channel with notes is music,
+    /// and one the user changed in any way is theirs.
+    fn remove_unused_band(&mut self, added: &[BandChannel]) {
+        use dawsome_engine::project::AutomationTarget;
+
+        let project = self.session.project();
+        let plays = |id: ChannelId| {
+            project
+                .patterns
+                .values()
+                .any(|pattern| pattern.notes.iter().any(|note| note.channel == id))
+        };
+        let automated = |id: ChannelId| {
+            project
+                .automation
+                .list
+                .values()
+                .any(|automation| match &automation.target {
+                    AutomationTarget::ChannelVolume(of) | AutomationTarget::ChannelPan(of) => {
+                        *of == id
+                    }
+                    AutomationTarget::ChannelParam { channel, .. }
+                    | AutomationTarget::InstrumentParam { channel, .. } => *channel == id,
+                    _ => false,
+                })
+        };
+        let mut unused: Vec<ChannelId> = added
+            .iter()
+            .filter(|given| {
+                project
+                    .channels
+                    .get(&given.id)
+                    .is_some_and(|channel| given.made.contains(channel))
+                    && !plays(given.id)
+                    && !automated(given.id)
+            })
+            .map(|given| given.id)
+            .collect();
+        if unused.is_empty() {
+            return;
+        }
+        unused.sort_unstable_by(|a, b| b.cmp(a));
+        let removes = unused
+            .iter()
+            .flat_map(|&id| {
+                // An 808 is added cutting itself: back to the defaults it is removable as.
+                let reset = project
+                    .channels
+                    .get(&id)
+                    .filter(|channel| !channel.sound.is_default())
+                    .map(|_| Edit::SetChannelSound {
+                        channel: id,
+                        sound: Sound::default(),
+                    });
+                reset.into_iter().chain([Edit::RemoveChannel { id }])
+            })
+            .collect();
+        self.finish_drag();
+        if self.session.apply(Edit::Transaction(removes)).is_ok() {
+            self.after_edit(Ok(()));
+            return;
+        }
+        let deletes = unused
+            .into_iter()
+            .map(|id| Edit::DeleteChannel { id })
+            .collect();
+        self.commit(one_step(deletes));
+    }
+
+    /// Whether the genre's sounds can be offered: every set their table names ships.
+    pub(super) fn genre_band_offered(&self) -> bool {
+        jam_sounds::available(&self.browse.library.sets.shipped)
+    }
+
+    /// How the channel `channel`, playing the set `sfz`, joins a Jam in `genre` for `part`: on
+    /// the genre's drum keys for the set (else the kit's), its keys and articulation the set's.
+    fn band_channel(
+        &self,
+        channel: ChannelId,
+        part: RoleName,
+        sfz: &Path,
+        genre: Genre,
+    ) -> JamChannel {
+        let zones = sets::zones(sfz, &self.browse.model.user_folders().folders);
+        let low = zones.iter().map(|zone| zone.keys.0).min();
+        let high = zones.iter().map(|zone| zone.keys.1).max();
+        let role = match part {
+            RoleName::Drums => {
+                Role::Drums(jam_sounds::drum_map(genre, sfz).unwrap_or_else(|| sets::drum_map(sfz)))
+            }
+            RoleName::Bass => Role::Bass,
+            RoleName::Chords => Role::Chords,
+            RoleName::Melody => Role::Melody,
+        };
+        let plays = Channel::instrument(String::new(), sfz.to_path_buf());
+        JamChannel {
+            channel,
+            role,
+            range: low.zip(high),
+            articulation: articulation_of(&plays, sets::kind_of_set(sfz)),
+        }
+    }
+
+    /// The genre's band put in, while "Genre's sounds" is ticked: each row that follows the
+    /// genre (not locked) given the genre's set for its part where it plays another, its name
+    /// too unless renamed; with `fill`, each part no row follows the genre for taken by a new
+    /// channel of the genre's set, added at the end of the rack: the first unlocked row of that
+    /// part switched to it, else a new row. The channels, the sounds and the open roll's parts
+    /// moved onto them ([`JamPattern::moved`], no new draws) go in as one undo step. A row whose
+    /// channel was given another sound outside the Jam stops following: it is the user's now.
+    fn apply_band(&mut self, fill: bool) {
+        let Some(session) = &self.jam.session else {
+            return;
+        };
+        let genre = session.genre;
+        let Some(band) = jam_sounds::band(genre).filter(|_| session.genre_sounds) else {
+            return;
+        };
+        let project = self.session.project();
+        let shipped = &self.browse.library.sets.shipped;
+        let mut rows = session.channels.clone();
+        let mut added = session.added.clone();
+        let mut pattern = session.last.clone();
+        let mut edits = Vec::new();
+        // The channels the edits leave as the Jam made them: new ones, and those swapped while
+        // they were as the Jam had left them.
+        let mut made = Vec::new();
+        for row in rows.iter_mut().filter(|row| row.follows && !row.locked) {
+            let part = RoleName::of(row.role);
+            let (Some(set), Some(channel), Some(given)) = (
+                jam_sounds::find(shipped, band.set(part)),
+                project.channels.get(&row.channel),
+                added.iter_mut().find(|given| given.id == row.channel),
+            ) else {
+                continue;
+            };
+            if !given.sets.contains(&channel.instrument) {
+                row.follows = false;
+                continue;
+            }
+            let stored = self.sample_path(&set.sfz);
+            if stored == channel.instrument {
+                continue;
+            }
+            if given.made.contains(channel) {
+                made.push(row.channel);
+            }
+            let name = if channel.name == self.unrenamed_name(channel) {
+                set.name.clone()
+            } else {
+                channel.name.clone()
+            };
+            let sound = Sound {
+                cut_itself: sets::added_sound(&set.sfz).cut_itself,
+                slices: SliceMode::Off,
+                ..channel.sound.kept_for(ChannelKind::Instrument)
+            };
+            edits.push(Edit::ReplaceChannelSound {
+                channel: row.channel,
+                name: name.clone(),
+                source: Box::new(SoundSource::instrument(stored.clone())),
+                sound,
+            });
+            let moved = self.band_channel(row.channel, part, &set.sfz, genre);
+            pattern = pattern.map(|written| written.moved(row.channel, &moved));
+            row.role = moved.role;
+            row.name = name;
+            if !given.sets.contains(&stored) {
+                given.sets.push(stored);
+            }
+        }
+        if fill {
+            let mut next = project.next_channel_id;
+            for part in RoleName::ALL {
+                let followed = rows
+                    .iter()
+                    .any(|row| row.follows && RoleName::of(row.role) == part);
+                let Some(set) = jam_sounds::find(shipped, band.set(part)).filter(|_| !followed)
+                else {
+                    continue;
+                };
+                let id = next;
+                next = ChannelId(id.0 + 1);
+                edits.extend(self.instrument_channel_edits(id, &set.sfz, &set.name));
+                added.push(BandChannel {
+                    id,
+                    part,
+                    sets: vec![self.sample_path(&set.sfz)],
+                    made: Vec::new(),
+                    seen: Vec::new(),
+                });
+                made.push(id);
+                let joined = self.band_channel(id, part, &set.sfz, genre);
+                let row = JamRow {
+                    channel: id,
+                    name: set.name.clone(),
+                    role: joined.role,
+                    locked: false,
+                    pending: pattern.is_some(),
+                    follows: true,
+                };
+                match rows
+                    .iter_mut()
+                    .find(|shown| !shown.locked && RoleName::of(shown.role) == part)
+                {
+                    Some(shown) => {
+                        pattern = pattern.map(|written| written.moved(shown.channel, &joined));
+                        *shown = JamRow {
+                            pending: shown.pending,
+                            ..row
+                        };
+                    }
+                    None => rows.push(row),
+                }
+            }
+            rows.sort_by_key(|row| row.channel);
+        }
+        // Stored before the edit, so the reconciling it ends with ([`App::reconcile_jam`]) reads
+        // the band as it will be; put back when the edit is refused.
+        let Some(session) = self.jam.session.as_mut() else {
+            return;
+        };
+        let kept = (
+            std::mem::replace(&mut session.channels, rows),
+            std::mem::replace(&mut session.added, added),
+        );
+        if !edits.is_empty() && !self.rewrite_jam_with(pattern, edits) {
+            if let Some(session) = self.jam.session.as_mut() {
+                (session.channels, session.added) = kept;
+            }
+            return;
+        }
+        let project = self.session.project();
+        if let Some(session) = self.jam.session.as_mut() {
+            for given in session
+                .added
+                .iter_mut()
+                .filter(|given| made.contains(&given.id))
+            {
+                given.made.extend(project.channels.get(&given.id).cloned());
+            }
+        }
+    }
+
+    /// The Jam window's memory made to agree with the document after every edit (an undo or a
+    /// redo above all, a channel removed or given another sound): rows whose channel is gone
+    /// are dropped (their part shows "pick an instrument", as a part no row has does), the
+    /// channels it added count while they exist (gone, they come back with a state they were
+    /// seen in: a redo), a row follows the genre while its channel is
+    /// one the Jam added for that row's part and plays a set the Jam gave it, and, while
+    /// "Genre's sounds" is ticked, the Genre menu goes to the genre whose table every unlocked
+    /// following row plays (the menu's own first, else the first in the menu's order), as a pick
+    /// there does, swapping nothing; when none agrees, the menu keeps its genre. Why: an undo
+    /// puts back channels and sets the window had moved on from, and a Jam trusting its own
+    /// memory left the band unswapped and on the rack.
+    pub(super) fn reconcile_jam(&mut self) {
+        let project = self.session.project();
+        let state = self.session.state();
+        let Some(session) = self.jam.session.as_mut() else {
+            return;
+        };
+        let on_rack = |given: &BandChannel| project.channels.contains_key(&given.id);
+        let (back, still_gone): (Vec<_>, Vec<_>) = std::mem::take(&mut session.gone)
+            .into_iter()
+            .partition(|given| given.seen.contains(&state) && on_rack(given));
+        let (here, left): (Vec<_>, Vec<_>) = std::mem::take(&mut session.added)
+            .into_iter()
+            .partition(on_rack);
+        session.added = here.into_iter().chain(back).collect();
+        session.added.sort_by_key(|given| given.id);
+        session.gone = still_gone.into_iter().chain(left).collect();
+        for given in &mut session.added {
+            if !given.seen.contains(&state) {
+                given.seen.push(state);
+            }
+        }
+        session
+            .channels
+            .retain(|row| project.channels.contains_key(&row.channel));
+        for row in &mut session.channels {
+            let instrument = &project.channels[&row.channel].instrument;
+            row.follows = session.added.iter().any(|given| {
+                given.id == row.channel
+                    && given.part == RoleName::of(row.role)
+                    && given.sets.contains(instrument)
+            });
+        }
+        if !session.genre_sounds {
+            return;
+        }
+        let current = session.genre;
+        let following: Vec<(RoleName, &PathBuf)> = session
+            .channels
+            .iter()
+            .filter(|row| row.follows && !row.locked)
+            .map(|row| {
+                let instrument = &project.channels[&row.channel].instrument;
+                (RoleName::of(row.role), instrument)
+            })
+            .collect();
+        let shipped = &self.browse.library.sets.shipped;
+        let plays = |genre: Genre| {
+            jam_sounds::band(genre).is_some_and(|band| {
+                following.iter().all(|&(part, instrument)| {
+                    jam_sounds::find(shipped, band.set(part))
+                        .is_some_and(|set| self.sample_path(&set.sfz) == *instrument)
+                })
+            })
+        };
+        if following.is_empty() || plays(current) {
+            return;
+        }
+        let found = Genre::ALL.iter().copied().find(|&genre| plays(genre));
+        if let Some(genre) = found {
+            self.jam_setting(JamMessage::Genre(crate::ui::jam::GenreChoice(genre)));
+        }
     }
 
     /// Closes the prompt and the Jam window: their channels are another document's.
@@ -532,13 +924,16 @@ impl App {
                 let channel = project.channels.get(&row.channel)?;
                 Some(JamChannel {
                     channel: row.channel,
-                    role: row.role,
+                    role: self.played_role(channel, row.role, session.genre),
                     range: self.key_range(channel),
                     articulation: articulation_of(channel, self.set_kind(channel)),
                 })
             })
             .collect();
-        let refused = if channels.is_empty() {
+        // No row on a channel that plays: said in the notice line too, as every row may have
+        // gone with its channel (an undo).
+        let unplayable = channels.is_empty();
+        let refused = if unplayable {
             Some("None of the Jam's channels is on the rack now".to_owned())
         } else {
             None
@@ -565,6 +960,9 @@ impl App {
         if let Some(refused) = refused {
             if let Some(session) = self.jam.session.as_mut() {
                 session.refused = Some(sentence(&refused));
+            }
+            if unplayable {
+                self.notice = Some(sentence(&refused));
             }
             return;
         }
@@ -610,10 +1008,12 @@ impl App {
             ppq,
             channels,
         };
-        let mut pattern = jam::write(&request);
-        if let Some(previous) = &previous {
-            pattern = pattern.keeping(previous, &keep);
-        }
+        // The kept parts go in before a bass that follows the kick is laid, so it follows the
+        // kick the pattern ends up with.
+        let mut pattern = match &previous {
+            Some(previous) => jam::write_keeping(&request, previous, &keep),
+            None => jam::write(&request),
+        };
         pattern.swing_tenths = swing;
         if let Some(tempo) = tempo {
             pattern.tempo = tempo;
@@ -704,10 +1104,30 @@ impl App {
             .unwrap_or(Role::Melody)
     }
 
-    /// `role` as `channel` plays it: drums on its own drum keys, any other part as it is.
+    /// `role` as `channel` plays it: drums on its own drum keys (the genre's for its set, when
+    /// the genre's sounds map it), any other part as it is.
     fn role_on(&self, channel: &Channel, role: Role) -> Role {
         match role {
-            Role::Drums(_) => Role::Drums(self.channel_roles(channel).1),
+            Role::Drums(_) => {
+                let genre = self
+                    .jam
+                    .session
+                    .as_ref()
+                    .map_or(Genre::LoFi, |session| session.genre);
+                self.played_role(channel, Role::Drums(self.channel_roles(channel).1), genre)
+            }
+            other => other,
+        }
+    }
+
+    /// `role` as `channel` plays it in `genre`: drums on the genre's keys for its set where the
+    /// genre's sounds map the set (trap on the electronic set: the 808 kick), else on `role`'s
+    /// own; any other part as it is.
+    fn played_role(&self, channel: &Channel, role: Role, genre: Genre) -> Role {
+        match role {
+            Role::Drums(map) if channel.kind == ChannelKind::Instrument => {
+                Role::Drums(jam_sounds::drum_map(genre, &self.set_file(channel)).unwrap_or(map))
+            }
             other => other,
         }
     }
@@ -746,6 +1166,8 @@ impl App {
             row.channel = to;
             row.name = name;
             row.role = moved_to.role;
+            // Switched by hand: the genre no longer swaps it.
+            row.follows = false;
         }
         // The rack's order, which the next roll writes the channels in.
         session.channels.sort_by_key(|row| row.channel);
@@ -791,6 +1213,7 @@ impl App {
             role,
             locked: false,
             pending: true,
+            follows: false,
         });
         session.channels.sort_by_key(|row| row.channel);
     }
@@ -824,43 +1247,54 @@ impl App {
     /// The Jam pattern open to rolls written again as `pattern` (a part moved or dropped), its
     /// swing, length, key and tempo as they are: one undo step. Without a pattern open to rolls
     /// (none rolled, or Accepted), `pattern` is only what the next roll's locks keep.
-    fn rewrite_jam(&mut self, mut pattern: JamPattern) {
+    fn rewrite_jam(&mut self, pattern: JamPattern) {
+        self.rewrite_jam_with(Some(pattern), Vec::new());
+    }
+
+    /// `before` (channels added, sounds replaced) and the Jam pattern open to rolls written
+    /// again as `pattern`, as [`App::rewrite_jam`] writes it, in one undo step; whether it went
+    /// in (why not shows in the window). Without a pattern open to rolls, `before` alone, and
+    /// `pattern` is what the next roll's locks keep.
+    fn rewrite_jam_with(&mut self, pattern: Option<JamPattern>, before: Vec<Edit>) -> bool {
         let project = self.session.project();
         let Some(session) = &self.jam.session else {
-            return;
+            return false;
         };
         let open = session
             .pattern
             .and_then(|id| Some((id, project.patterns.get(&id)?)));
-        let Some((id, shown)) = open else {
-            if let Some(session) = self.jam.session.as_mut() {
-                session.last = Some(pattern);
+        let mut edits = before;
+        let pattern = match (open, pattern) {
+            (Some((id, shown)), Some(mut pattern)) => {
+                pattern.swing_tenths = shown.swing_tenths;
+                edits.push(Edit::Jam {
+                    pattern_name: shown.name.clone(),
+                    replace: Some(id),
+                    pattern: pattern.clone(),
+                    set_tempo: false,
+                    key: project.key.unwrap_or(session.key),
+                });
+                Some(pattern)
             }
-            return;
+            (_, pattern) => pattern,
         };
-        pattern.swing_tenths = shown.swing_tenths;
-        let edit = Edit::Jam {
-            pattern_name: shown.name.clone(),
-            replace: Some(id),
-            pattern: pattern.clone(),
-            set_tempo: false,
-            key: project.key.unwrap_or(session.key),
-        };
-        self.finish_drag();
-        match self.session.apply(edit) {
-            Ok(()) => {
-                if let Some(session) = self.jam.session.as_mut() {
-                    session.last = Some(pattern);
-                    session.refused = None;
-                }
-                self.after_edit(Ok(()));
-            }
-            Err(error) => {
+        if !edits.is_empty() {
+            self.finish_drag();
+            if let Err(error) = self.session.apply(one_step(edits)) {
                 if let Some(session) = self.jam.session.as_mut() {
                     session.refused = Some(sentence(&error.to_string()));
                 }
+                return false;
             }
+            if let Some(session) = self.jam.session.as_mut() {
+                session.refused = None;
+            }
+            self.after_edit(Ok(()));
         }
+        if let (Some(session), Some(pattern)) = (self.jam.session.as_mut(), pattern) {
+            session.last = Some(pattern);
+        }
+        true
     }
 
     /// The Jam window about to open at `level`: [`crate::ui::jam::WINDOW_SIZE`] at the zoom,
@@ -997,6 +1431,7 @@ impl App {
             channels: &session.channels,
             free,
             addable,
+            genre_sounds: self.genre_band_offered().then_some(session.genre_sounds),
             seed: &session.seed_text,
             status,
             refused: session.refused.is_some(),
@@ -1014,12 +1449,20 @@ impl App {
     /// The prompt over the main window, while it shows.
     pub(super) fn jam_prompt_view(&self) -> Option<Element<'_, Message>> {
         let rows = self.jam.prompt.as_deref()?;
-        Some(crate::ui::dialog::overlay(crate::ui::jam::prompt(rows)))
+        Some(crate::ui::dialog::overlay(crate::ui::jam::prompt(
+            rows,
+            self.jam.prompt_sounds,
+        )))
     }
 
     /// `--show jam` and `--show jam-window`: the prompt over the main window at start, or the
     /// Jam window opened from it, its seeds counted from 1 so a shot is the same every run.
     pub fn show_jam_at_start(&mut self, window: bool) {
+        // A start looks for the shipped sets in the background: the shot waits for them.
+        if !self.sets_found {
+            self.jam.show_waiting = Some(window);
+            return;
+        }
         self.jam.next_seed = 1;
         let _ = self.jam_message(JamMessage::Start);
         if window {
@@ -2112,5 +2555,419 @@ mod tests {
         let drawn: u64 = session.seed_text.parse().expect("a seed");
         let _ = app.update(Message::Jam(JamMessage::Roll));
         assert_eq!(app.jam.session.as_ref().expect("open").seed, Some(drawn));
+    }
+
+    /// Every set the genre's sounds name, made in `dir` as a set of its own (each key plays the
+    /// Jam fixtures' hit) and listed as shipped, named after its folder.
+    fn band_sets(dir: &Path) -> Vec<crate::ui::library::InstrumentSet> {
+        let hit = Path::new(FIXTURES).join("p36_sets/drums/hit.wav");
+        let mut folders = std::collections::BTreeSet::new();
+        for genre in Genre::ALL {
+            let band = jam_sounds::band(genre).expect("a band");
+            folders.extend(RoleName::ALL.map(|part| band.set(part).to_owned()));
+            folders.extend(band.drum_maps.keys().cloned());
+        }
+        folders
+            .into_iter()
+            .map(|folder| {
+                let set = dir.join("sets").join(&folder);
+                fs::create_dir_all(&set).expect("a set folder");
+                fs::copy(&hit, set.join("hit.wav")).expect("its sound");
+                let sfz = set.join(format!("{folder}.sfz"));
+                fs::write(&sfz, "<region> sample=hit.wav lokey=0 hikey=127\n").expect("its .sfz");
+                crate::ui::library::InstrumentSet {
+                    name: folder,
+                    maker: String::new(),
+                    sfz,
+                    bytes: None,
+                }
+            })
+            .collect()
+    }
+
+    /// A project of `channels` (JSON) in a folder of its own named after `test`, the genre's
+    /// sounds shipped beside it, and an app on it with those sets listed.
+    fn band_rack(test: &str, channels: &str, next: u32) -> (Folder, App, Player) {
+        let dir = std::env::temp_dir().join(format!("dawsome-band-{}-{test}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("a folder");
+        let folder = Folder(dir);
+        fs::copy(
+            Path::new(FIXTURES).join("p36_sets/drums/hit.wav"),
+            folder.0.join("hit.wav"),
+        )
+        .expect("a sound");
+        let project = format!(
+            r#"{{"format_version":9,"sample_rate":48000,"tempo_mbpm":120000,"ppq":96,
+"next_channel_id":{next},"channels":[{channels}],"patterns":[{{"id":1,"name":"Pattern 1",
+"length_bars":1,"notes":[]}}]}}"#
+        );
+        let file = folder.0.join("band.json");
+        fs::write(&file, project).expect("the project");
+        let (mut app, player) = app_on(&file);
+        app.browse.library.sets.shipped = band_sets(&folder.0);
+        (folder, app, player)
+    }
+
+    /// The set folder each channel of `app` plays, in the rack's order (none for a channel of
+    /// another kind).
+    fn played_sets(app: &App) -> Vec<(u32, String)> {
+        app.session
+            .project()
+            .channels
+            .iter()
+            .map(|(id, channel)| {
+                let folder = channel
+                    .instrument
+                    .parent()
+                    .and_then(Path::file_name)
+                    .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+                (id.0, folder)
+            })
+            .collect()
+    }
+
+    fn jam(app: &mut App, message: JamMessage) {
+        let _ = app.update(Message::Jam(message));
+    }
+
+    // On an empty rack with the genre's sounds shipped, "Start a Jam" is not refused and the
+    // prompt offers "Use the genre's sounds", ticked; untucked, Next has nothing to open and the
+    // rack stays empty. Ticked, Next adds lo-fi's four sets at the end of the rack in the parts'
+    // order (drums, bass, chords, melody) as one undo step, the window's rows those four channels
+    // following the genre, the drums on lo-fi's acoustic map. Close before a roll takes them off
+    // again, the project as it was before Start (the channel counter too); Ctrl+Z brings them
+    // back. With a roll the channels hold notes and Close keeps them; after Accept one Ctrl+Z
+    // takes back that roll (Jam 1 goes) and the channels stay.
+    #[test]
+    fn the_genres_band_joins_an_empty_rack_and_close_takes_it_off_unplayed() {
+        let (_folder, mut app, _player) = band_rack("empty", "", 1);
+        let before = app.session.project().clone();
+        assert_eq!(app.jam_refusal(), None);
+        jam(&mut app, JamMessage::Start);
+        assert_eq!(app.jam.prompt_sounds, Some(true));
+        let prompt = app.jam_prompt_view().expect("the prompt");
+        find(prompt, Size::new(640.0, 480.0), "Use the genre's sounds", 0);
+        jam(&mut app, JamMessage::PromptSounds(false));
+        jam(&mut app, JamMessage::Next);
+        assert!(app.jam.session.is_none(), "nothing to jam with");
+        assert_eq!(*app.session.project(), before);
+        jam(&mut app, JamMessage::Start);
+        jam(&mut app, JamMessage::Next);
+        let lofi = [
+            (1, "drums-acoustic"),
+            (2, "bass-electric"),
+            (3, "ep-dreamy"),
+            (4, "guitar-acoustic"),
+        ]
+        .map(|(id, set)| (id, set.to_owned()));
+        assert_eq!(played_sets(&app), lofi);
+        let session = app.jam.session.as_ref().expect("the window");
+        let shown: Vec<(u32, &str, Role, bool)> = session
+            .channels
+            .iter()
+            .map(|row| (row.channel.0, row.name.as_str(), row.role, row.follows))
+            .collect();
+        let acoustic = DrumMap {
+            clap: None,
+            ..DrumMap::GM
+        };
+        assert_eq!(
+            shown,
+            [
+                (1, "drums-acoustic", Role::Drums(acoustic), true),
+                (2, "bass-electric", Role::Bass, true),
+                (3, "ep-dreamy", Role::Chords, true),
+                (4, "guitar-acoustic", Role::Melody, true),
+            ]
+        );
+        let _ = app.update(Message::Undo);
+        assert_eq!(*app.session.project(), before, "one step added the four");
+        let _ = app.update(Message::Redo);
+        assert_eq!(played_sets(&app), lofi);
+        jam(&mut app, JamMessage::Close);
+        assert!(app.jam.session.is_none());
+        assert_eq!(*app.session.project(), before, "Close took them off");
+        let _ = app.update(Message::Undo);
+        assert_eq!(played_sets(&app), lofi, "Ctrl+Z brings them back");
+
+        let (_folder, mut app, _player) = band_rack("rolled", "", 1);
+        jam(&mut app, JamMessage::Start);
+        jam(&mut app, JamMessage::Next);
+        app.jam.next_seed = 1;
+        jam(&mut app, JamMessage::Roll);
+        jam(&mut app, JamMessage::Accept);
+        assert_eq!(jams(&app).len(), 1);
+        let _ = app.update(Message::Undo);
+        assert!(
+            jams(&app).is_empty(),
+            "one Ctrl+Z after Accept takes back the roll"
+        );
+        assert_eq!(played_sets(&app), lofi, "and leaves the band");
+        let _ = app.update(Message::Redo);
+        jam(&mut app, JamMessage::Close);
+        assert_eq!(played_sets(&app), lofi, "channels with notes stay");
+    }
+
+    // On the band after a roll, with the chords locked and the melody switched by hand to the
+    // user's "Vox": trap swaps the drums to the electronic set (its part's hits moved onto
+    // trap's keys there, the 808 kick 24) and the bass to the low 808, in one undo step; the
+    // locked chords, the melody's old channel and Vox keep what they play. With the tick off a
+    // new genre swaps nothing. Close then takes off the melody's old channel alone, which holds
+    // no note since the switch moved its part to Vox.
+    #[test]
+    fn a_new_genre_swaps_only_the_rows_that_follow_it() {
+        let vox = r#"{"id":1,"name":"Vox","kind":"sampler","sample":"hit.wav","volume":1.0,"pan":0.0,"mute":false}"#;
+        let (_folder, mut app, _player) = band_rack("swap", vox, 2);
+        jam(&mut app, JamMessage::Start);
+        assert_eq!(app.jam.prompt_sounds, Some(true), "Vox has no part");
+        jam(&mut app, JamMessage::Next);
+        app.jam.next_seed = 1;
+        jam(&mut app, JamMessage::Roll);
+        jam(&mut app, JamMessage::Lock(ChannelId(4)));
+        jam(&mut app, JamMessage::Switch(ChannelId(5), ChannelId(1)));
+        let vox_before = app.session.project().channels[&ChannelId(1)].clone();
+        jam(
+            &mut app,
+            JamMessage::Genre(crate::ui::jam::GenreChoice(Genre::Trap)),
+        );
+        let trap = [
+            (1, ""),
+            (2, "drums-electronic"),
+            (3, "bass-808-c1"),
+            (4, "ep-dreamy"),
+            (5, "guitar-acoustic"),
+        ]
+        .map(|(id, set)| (id, set.to_owned()));
+        assert_eq!(played_sets(&app), trap);
+        assert_eq!(app.session.project().channels[&ChannelId(1)], vox_before);
+        let map = jam_sounds::band(Genre::Trap).expect("trap").drum_maps["drums-electronic"];
+        let session = app.jam.session.as_ref().expect("the window");
+        assert_eq!(session.channels[1].role, Role::Drums(map));
+        let pattern = session.pattern.expect("Jam 1");
+        let keys: std::collections::BTreeSet<u8> = notes_of(&app, pattern, 2)
+            .iter()
+            .map(|note| note.key)
+            .collect();
+        assert!(keys.contains(&24), "{keys:?}");
+        assert!(
+            keys.iter().all(|key| [24, 38, 39, 44, 46].contains(key)),
+            "{keys:?}"
+        );
+        let _ = app.update(Message::Undo);
+        assert_eq!(played_sets(&app)[1].1, "drums-acoustic", "one step");
+        let _ = app.update(Message::Redo);
+        jam(&mut app, JamMessage::GenreSounds(false));
+        jam(
+            &mut app,
+            JamMessage::Genre(crate::ui::jam::GenreChoice(Genre::House)),
+        );
+        assert_eq!(played_sets(&app), trap, "the tick off swaps nothing");
+        jam(&mut app, JamMessage::Close);
+        let left: Vec<u32> = played_sets(&app).iter().map(|(id, _)| *id).collect();
+        assert_eq!(left, [1, 2, 3, 4]);
+    }
+
+    // With the genre's sounds shipped but not ticked, each genre's roll on p36_band (seed 1) is
+    // the pattern the request the Jam built before them writes: each row's part as picked
+    // (drums on General MIDI's keys, the band's drum set being no set the table maps), its keys
+    // and articulation as the channel's.
+    #[test]
+    fn the_tick_off_rolls_what_the_jam_rolled_before() {
+        let (mut app, _player, _id, _widgets) = band_window(1);
+        let dir = std::env::temp_dir().join(format!("dawsome-band-{}-off", std::process::id()));
+        let _folder = Folder(dir.clone());
+        app.browse.library.sets.shipped = band_sets(&dir);
+        assert!(app.genre_band_offered());
+        let rows = app
+            .jam
+            .session
+            .as_ref()
+            .expect("the window")
+            .channels
+            .clone();
+        assert!(rows.iter().all(|row| !row.follows));
+        for genre in Genre::ALL {
+            jam(
+                &mut app,
+                JamMessage::Genre(crate::ui::jam::GenreChoice(genre)),
+            );
+            app.jam.next_seed = 1;
+            jam(&mut app, JamMessage::Roll);
+            let project = app.session.project();
+            let channels = rows
+                .iter()
+                .map(|row| {
+                    let channel = &project.channels[&row.channel];
+                    JamChannel {
+                        channel: row.channel,
+                        role: row.role,
+                        range: app.key_range(channel),
+                        articulation: articulation_of(channel, app.set_kind(channel)),
+                    }
+                })
+                .collect();
+            let request = JamRequest {
+                genre,
+                key: FIRST_KEY,
+                bars: 4,
+                seed: 1,
+                ppq: project.ppq,
+                channels,
+            };
+            let session = app.jam.session.as_ref().expect("the window");
+            assert_eq!(
+                session.last.as_ref().expect("a roll").parts,
+                jam::write(&request).parts,
+                "{genre:?}"
+            );
+            assert_eq!(app.session.project().channels.len(), 4, "nothing added");
+        }
+    }
+
+    // A drum set the genre's sounds map plays the genre's keys whether or not they are used:
+    // the rack's electronic set ("Beat") rolls trap's 808 kick (24) and no bd_fat (28), and
+    // lo-fi's roll, which maps no electronic set, the kit's bd_fat.
+    #[test]
+    fn trap_on_the_users_electronic_set_plays_the_808_kick() {
+        let (_folder, mut app, _player) = rack("trap");
+        jam(&mut app, JamMessage::Start);
+        jam(&mut app, JamMessage::Next);
+        let kicks = |app: &mut App, genre: Genre| {
+            jam(app, JamMessage::Genre(crate::ui::jam::GenreChoice(genre)));
+            app.jam.next_seed = 1;
+            jam(app, JamMessage::Roll);
+            let pattern = app
+                .jam
+                .session
+                .as_ref()
+                .and_then(|s| s.pattern)
+                .expect("a roll");
+            let keys: std::collections::BTreeSet<u8> = notes_of(app, pattern, 1)
+                .iter()
+                .map(|note| note.key)
+                .collect();
+            (keys.contains(&24), keys.contains(&28))
+        };
+        assert_eq!(kicks(&mut app, Genre::Trap), (true, false));
+        assert_eq!(kicks(&mut app, Genre::LoFi), (false, true));
+    }
+
+    fn genre(genre: Genre) -> JamMessage {
+        JamMessage::Genre(crate::ui::jam::GenreChoice(genre))
+    }
+
+    // One Ctrl+Z with the window open and the Jam reads the band back from the document: a swap
+    // to trap undone puts lo-fi's sets back and the menu on lo-fi, house then swaps all four
+    // (the table's sets, in the parts' order) and Close takes the four off unplayed: the project
+    // as before Start.
+    #[test]
+    fn an_undone_genre_swap_still_follows_the_genre_and_closes() {
+        let (_folder, mut app, _player) = band_rack("undo-swap", "", 1);
+        let before = app.session.project().clone();
+        jam(&mut app, JamMessage::Start);
+        jam(&mut app, JamMessage::Next);
+        let lofi = played_sets(&app);
+        jam(&mut app, genre(Genre::Trap));
+        assert_ne!(played_sets(&app), lofi);
+        let _ = app.update(Message::Undo);
+        assert_eq!(played_sets(&app), lofi);
+        let session = app.jam.session.as_ref().expect("the window");
+        assert_eq!(session.genre, Genre::LoFi, "the menu back on lo-fi");
+        assert!(session.channels.iter().all(|row| row.follows));
+        jam(&mut app, genre(Genre::House));
+        let band = jam_sounds::band(Genre::House).expect("house");
+        let house: Vec<(u32, String)> = (1..)
+            .zip(RoleName::ALL)
+            .map(|(id, part)| (id, band.set(part).to_owned()))
+            .collect();
+        assert_eq!(played_sets(&app), house);
+        jam(&mut app, JamMessage::Close);
+        assert_eq!(*app.session.project(), before, "Close took the four off");
+    }
+
+    // The band's add undone with the window open: its four rows go with their channels (each
+    // part empty, "pick an instrument"), and Roll writes nothing and says why in the notice line.
+    #[test]
+    fn an_undone_band_leaves_no_rows_and_roll_says_why() {
+        let (_folder, mut app, _player) = band_rack("undo-add", "", 1);
+        jam(&mut app, JamMessage::Start);
+        jam(&mut app, JamMessage::Next);
+        let _ = app.update(Message::Undo);
+        assert!(app.session.project().channels.is_empty());
+        let session = app.jam.session.as_ref().expect("the window");
+        assert!(session.channels.is_empty(), "no row on a gone channel");
+        app.notice = None;
+        jam(&mut app, JamMessage::Roll);
+        assert!(jams(&app).is_empty(), "nothing written");
+        let refused = app.jam.session.as_ref().and_then(|s| s.refused.clone());
+        assert!(refused.is_some());
+        assert_eq!(app.notice, refused, "said in the notice line");
+    }
+
+    // Close takes off only what is as the Jam left it: of the four unplayed band channels, the
+    // renamed one, the one at another volume and the one panned stay; the untouched one goes.
+    #[test]
+    fn close_keeps_the_band_channels_the_user_changed() {
+        let (_folder, mut app, _player) = band_rack("changed", "", 1);
+        jam(&mut app, JamMessage::Start);
+        jam(&mut app, JamMessage::Next);
+        app.commit(Edit::RenameChannel {
+            id: ChannelId(1),
+            name: "My drums".into(),
+        });
+        app.commit(Edit::SetChannelVolume {
+            channel: ChannelId(2),
+            value: 0.5,
+        });
+        app.commit(Edit::SetChannelPan {
+            channel: ChannelId(3),
+            value: -0.5,
+        });
+        jam(&mut app, JamMessage::Close);
+        let left: Vec<u32> = played_sets(&app).iter().map(|(id, _)| *id).collect();
+        assert_eq!(left, [1, 2, 3]);
+    }
+
+    // Accept, Close, and the Jam opened again: it has added nothing, so its Close leaves the
+    // first band (holding Jam 1's notes) and the project as they were.
+    #[test]
+    fn a_jam_reopened_after_accept_removes_nothing() {
+        let (_folder, mut app, _player) = band_rack("reopen", "", 1);
+        jam(&mut app, JamMessage::Start);
+        jam(&mut app, JamMessage::Next);
+        app.jam.next_seed = 1;
+        jam(&mut app, JamMessage::Roll);
+        jam(&mut app, JamMessage::Accept);
+        jam(&mut app, JamMessage::Close);
+        let first = app.session.project().clone();
+        assert_eq!(first.channels.len(), 4);
+        jam(&mut app, JamMessage::Start);
+        jam(&mut app, JamMessage::Next);
+        let session = app.jam.session.as_ref().expect("the window");
+        assert!(session.added.is_empty(), "nothing added by this Jam");
+        jam(&mut app, JamMessage::Close);
+        assert_eq!(*app.session.project(), first);
+    }
+
+    // Two Jams in a row with the genre's sounds: the second adds four channels of its own after
+    // the first band, and its Close takes off those alone, never the first Jam's accepted band.
+    #[test]
+    fn a_second_jams_close_never_removes_the_first_ones_band() {
+        let (_folder, mut app, _player) = band_rack("twice", "", 1);
+        jam(&mut app, JamMessage::Start);
+        jam(&mut app, JamMessage::Next);
+        app.jam.next_seed = 1;
+        jam(&mut app, JamMessage::Roll);
+        jam(&mut app, JamMessage::Accept);
+        jam(&mut app, JamMessage::Close);
+        let first = app.session.project().clone();
+        jam(&mut app, JamMessage::Start);
+        jam(&mut app, JamMessage::PromptSounds(true));
+        jam(&mut app, JamMessage::Next);
+        let ids: Vec<u32> = played_sets(&app).iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids, [1, 2, 3, 4, 5, 6, 7, 8]);
+        jam(&mut app, JamMessage::Close);
+        assert_eq!(*app.session.project(), first);
     }
 }

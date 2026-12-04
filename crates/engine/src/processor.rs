@@ -13,7 +13,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::Range;
 
-pub use host::{Captured, Editor, HostError, HostNotice, NoticeKind, PluginParam, ProcessorHost};
+pub use host::{
+    Captured, Editor, HostError, HostNotice, NoticeKind, PluginParam, PresetAt, ProcessorHost,
+};
 
 use crate::time::{BarPos, MilliBpm, Ticks};
 

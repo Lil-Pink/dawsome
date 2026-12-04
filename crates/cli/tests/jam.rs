@@ -9,6 +9,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use dawsome_engine::jam::{self, DrumMap, Genre, JamChannel, JamRequest, KeySignature, Role};
+use dawsome_engine::project::ChannelId;
 use serde_json::{json, Value};
 
 fn repo_root() -> PathBuf {
@@ -128,7 +130,7 @@ fn every_request_prints_and_saves_the_oracles_jam() {
     let dir = temp_dir("cases");
     let want = expected();
     let cases = want["cases"].as_object().expect("cases");
-    assert_eq!(cases.len(), 20);
+    assert_eq!(cases.len(), 27);
     for (name, case) in cases {
         let request = read_json(&fixture(case["request"].as_str().expect("a file")));
         let out = dir.join(format!("{name}.dawsome"));
@@ -181,6 +183,74 @@ fn every_channel_with_a_role_sounds() {
             dawsome_ok(&dir, &args);
             assert!(sounds(&wav), "{case}: {name} renders silence");
         }
+    }
+}
+
+// Rolls that keep channels (the generator's "keeps"): the command has no lock, so these run
+// through the engine's `jam::write` and `jam::write_keeping`, the calls the Jam window makes. A
+// roll of seed `before`, then one of `roll`'s seed keeping `keep`: every part's notes (tick,
+// length, key, velocity in hundredths), its count dropped, and the progression.
+#[test]
+fn a_roll_that_keeps_channels_lays_the_808_on_the_kick_in_the_pattern() {
+    let want = expected();
+    let keeps = want["keeps"].as_object().expect("keeps");
+    assert_eq!(keeps.len(), 4);
+    for (name, case) in keeps {
+        let genre: Genre = case["genre"]
+            .as_str()
+            .expect("a genre")
+            .parse()
+            .expect("a genre");
+        let key: KeySignature = serde_json::from_value(case["key"].clone()).expect("a key");
+        let channels: Vec<JamChannel> = case["channels"]
+            .as_array()
+            .expect("channels")
+            .iter()
+            .map(|pair| {
+                let role = match pair[1].as_str().expect("a role") {
+                    "drums" => Role::Drums(DrumMap::GM),
+                    "bass" => Role::Bass,
+                    "chords" => Role::Chords,
+                    other => {
+                        assert_eq!(other, "melody", "{name}");
+                        Role::Melody
+                    }
+                };
+                let id = u32::try_from(pair[0].as_u64().expect("a channel")).expect("a channel");
+                JamChannel::from((ChannelId(id), role))
+            })
+            .collect();
+        let request = |run: &Value| JamRequest {
+            genre,
+            key,
+            bars: u32::try_from(run["bars"].as_u64().expect("bars")).expect("bars"),
+            seed: run["seed"].as_u64().expect("a seed"),
+            ppq: 96,
+            channels: channels.clone(),
+        };
+        let keep: Vec<ChannelId> = case["keep"]
+            .as_array()
+            .expect("keep")
+            .iter()
+            .map(|id| ChannelId(u32::try_from(id.as_u64().expect("a channel")).expect("a channel")))
+            .collect();
+        let first = jam::write(&request(&case["before"]));
+        let rolled = jam::write_keeping(&request(&case["roll"]), &first, &keep);
+        let parts: Vec<Value> = rolled
+            .parts
+            .iter()
+            .map(|part| {
+                let notes: Vec<Value> = part
+                    .notes
+                    .iter()
+                    .map(|note| json!([note.tick.0, note.length.0, note.key, note.velocity]))
+                    .collect();
+                json!({"channel": part.channel.0, "role": part.role.id(), "notes": notes,
+                       "dropped": part.dropped})
+            })
+            .collect();
+        assert_eq!(json!(parts), case["parts"], "{name}");
+        assert_eq!(json!(rolled.progression), case["progression"], "{name}");
     }
 }
 

@@ -37,6 +37,15 @@ pub struct Script {
     /// Write the parameter window's title and rows to this file when `open_plugin` or
     /// `open_params` opens it.
     pub dump_params: Option<PathBuf>,
+    /// Open this plugin's parameter window at start on its Presets page, as its menu's
+    /// Presets… does (`--open-presets`), with this typed in its filter (`--preset-filter`).
+    pub open_presets: Option<ProcessorOwner>,
+    pub preset_filter: Option<String>,
+    /// Load this preset once its plugin's list is open (`--load-preset` with a window).
+    pub load_preset: Option<crate::play_to::PresetPick>,
+    /// Write the Presets page (its list, mark, undo steps, notice) to this file as the run
+    /// quits (`--dump-presets`).
+    pub dump_presets: Option<PathBuf>,
     /// Start the transport at start, as Play would.
     pub play: bool,
     /// Play the piano roll's channel of its pattern at start, as the roll's Play would.

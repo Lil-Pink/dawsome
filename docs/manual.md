@@ -1,6 +1,6 @@
 # Dawsome
 
-The reference for Dawsome 0.1.8: every panel, gesture and setting. The README is the short introduction.
+The reference for Dawsome 0.1.9: every panel, gesture and setting. The README is the short introduction.
 
 Dawsome is a pattern-based digital audio workstation for Linux and Windows. Program beats in the
 channel rack, write melodies in the piano roll, arrange patterns, audio and automation in the
@@ -27,11 +27,99 @@ Dawsome is not affiliated with Dawesome, the plugin maker, whose name sounds the
 - **Piano roll**: draw, move, resize and delete notes, a velocity lane, selections, duplicate,
   snap and zoom, the other channels' notes shown faintly; a sample plays at the pitch of its key.
   Selection and editing: click, Shift+click and box selection, arrows to transpose and nudge,
-  copy, cut and paste, and a notes menu (right-click, or the strip's Notes button) with Quantize
-  (grid, strength, swing, starts or ends), Chop, Glue, Legato, Reverse, Invert and Humanize; velocity
+  copy, cut and paste, and a notes menu (the strip's Notes button, or right-click, which also
+  holds Cut, Copy, Paste, Duplicate and Delete) with Quantize
+  (grid, strength, swing, starts or ends), Chord, Arpeggiate, Strum, Up and Down a scale step,
+  Chop, Glue, Legato, Reverse, Invert and Humanize (the menu's rows scroll when the window is
+  shorter than they are); velocity
   painted across stems or drawn as a ramp (Alt); a scale chooser that shades the keys outside it
   and folds the rows; the notes you play live (keyboard, MIDI) shown as they sound, and a
   take's light while recording them.
+  - **Chord…** (Notes menu) makes each selected note (with none selected, every note of the
+    channel that starts inside the pattern) the root of a chord. **In key** stacks scale notes on it: Triad, Seventh, Sus2,
+    Sus4, Add9 or Sixth, in the roll's Scale when one is chosen, else the project's key (Settings
+    → Music); in a scale of five or six notes the stack counts that scale's own notes, so every
+    chord note stays in it. **Shape** puts a fixed chord on it whatever the key: Major, Minor,
+    Dim, Aug, Sus2, Sus4, Maj7, 7, m7, Power or Octave; with neither a Scale nor a key, only the
+    shapes are offered. **Inversion** takes the lowest notes an octave up (Root, 1st, 2nd, 3rd),
+    **Open** spreads the chord by taking its second and fourth notes an octave up, and a note
+    that would pass the top key comes down by octaves (a note met twice is kept once). Every
+    chord note takes its root's start, length and velocity; where several selected notes start
+    together the lowest is the root and the others are replaced; a chord note landing on another
+    note of the channel replaces it. A root outside the key is left as it is, and the line under
+    the window counts it; so is a chord that would land on a note hidden past the pattern's end
+    ("1 chord left as it is: it would land on a note past the pattern's end"). While the window is open the roll shows the chords with the notes as
+    they were faint behind them, and nothing changes until **Apply**: one undo step, "Chord".
+    **Close** or Esc puts it away; opening another helper window (Quantize…, Arpeggiate…,
+    Strum…) puts it away too, and the other way round, and so do closing the piano roll (F7) and
+    File → New and Open. The window remembers its last applied choice until Dawsome closes. One
+    Apply puts in at most 20,000 notes; past that it says how many it would and does nothing.
+    No helper ever changes the pattern's length or touches a note kept past the end of a
+    pattern made shorter unless you select it: with nothing selected they act only on the notes
+    that start inside the pattern (checked again if the pattern is made shorter while the window
+    is open), they put no note's start past the end, and where one of their notes would land on
+    a hidden note you did not select, the hidden one stays and no note you had is lost:
+    Arpeggiate leaves that step out, Strum and the scale steps leave that note where it was, and
+    Chord leaves that root and its start as they are. A chord ends where its root ended.
+  - **Arpeggiate…** (Notes menu) plays each chord of the selected notes (with none selected,
+    of the channel's notes that start inside the pattern) as a run of notes. A chord is two or
+    more notes starting together; a lone note and a step hit (a note of no length) are left as
+    they are, and the line under the window counts them ("2 chords · 3 notes left as they
+    are"). The run starts with the chord, steps at the **Rate** (1/4, 1/8, 1/8T, 1/16, 1/16T or
+    1/32 note, whatever the snap), and ends where the chord's longest note ended: the last step
+    is cut there. An arpeggio lasts only as long as its chord is held, so when a chord has fewer
+    steps than notes the window says so on a line of its own ("1 chord too short for this
+    rate"). A chord held past the pattern's end stops stepping at the end (its last step
+    still sounds to the chord's end). **Pattern**: Up, Down, Up-down and Down-up (the top and
+    bottom notes once each), Chord (the whole chord on every step) or Random (a new order each
+    time through the chord's notes, and each chord its own; **Reroll** draws another, and the
+    preview shows it before you apply). The seed fixes the result for the same notes; adding
+    or selecting another chord earlier reshuffles the later ones.
+    **Gate** is how much of each step a note sounds, 5 to 100 % (50 to start). **Octaves**, 1
+    to 4, climbs the run that many octaves, leaving out notes above the top key (Chord ignores
+    it). Each step plays with the velocity of the chord note it repeats. Each chord starts its
+    pattern afresh; chords that overlap each play over their own length, and where two step
+    notes would fall on one tick and key the longer, then the louder, stays. Swing, being applied
+    as the pattern plays, swings the run too. Preview, Apply (one undo step, "Arpeggiate"),
+    Close, the 20,000-note limit and the choice remembered are as in Chord.
+  - **Strum…** (Notes menu) starts the notes of each chord (two or more notes starting
+    together; lone notes and step hits are left and counted, as in Arpeggiate) one after
+    another, as a hand strums. **Direction**: Low to high, High to low, or Alternate (low to
+    high on the first chord, high to low on the next, and so on). **Delay** is how far apart the
+    notes start, 1 to 48 ticks (4 to start), also shown in milliseconds at the song's tempo,
+    rounded to the nearest. **Curve**, −100 to 100 (0 to start, **Reset** brings it back),
+    bends the gaps: above 0 they shrink (the strum speeds up), below 0 they grow; the first and
+    last notes stay the same distance apart whatever the curve. With **Keep ends** on (the
+    start) every note still ends where it did, so a later note gets shorter (at least a tick
+    long), and a short note holds back the notes strummed before it: none starts ahead of a note
+    before it in the strum, and notes start together only where their ends leave no room; off,
+    each note keeps its length and ends later. The first note stays where it was. No
+    note is moved to or past the pattern's end: in a chord near the end the later notes bunch
+    up on its last tick. On a swung pattern the strum starts where swing plays the chord, and no
+    strummed note is left on a step swing would move (it goes a tick later, or a tick earlier at
+    its end), so the strum keeps its order. Strummed again, notes that no longer start together
+    are left alone. The line under the window counts the notes left where they were and those
+    merged onto another (two moved onto one tick and key: the longer, then the louder, stays),
+    each only when there are some ("2 notes left where they were · 1 merged onto another").
+    Preview, Apply (one undo step, "Strum"), Close and the choice remembered are as in Chord.
+  - **Up a scale step** and **Down a scale step** (Notes menu) move the selected notes (with
+    none selected, the channel's notes that start inside the pattern) at once, one undo step
+    each ("Scale step up", "Scale step down"). The scale is the roll's Scale when one is chosen,
+    else the project's key; with neither, the rows are dim. A note in the scale goes to the
+    scale's next note up or down (B to C in C major, crossing the octave); a note outside it
+    moves as far as the scale note just below it does (C♯ in C major: up to D♯, as C goes to D;
+    down to C, as C goes to B). Start, length and velocity stay. If any note would go past the
+    lowest or highest key, nothing moves and the notice says so. Up then Down brings notes in
+    the scale back where they were; a note outside it may not come back (A♯ in C major goes up
+    to C, then down to B), and two notes can land on one key (A♯ and B both go up to C), when
+    the longer, then the louder, stays. The notice then counts the notes merged so, and any left
+    where they were ("Scale step up: 1 merged onto another").
+  - The Quantize, Chord, Arpeggiate and Strum windows stand at the roll's right, under its
+    strip, so the notes at the pattern's start stay in view while you choose; a roll too small to
+    hold one there has it in the middle of its window. While one is open, its window takes no
+    other clicks. Closing the roll puts the open one away unapplied. Each remembers its last
+    applied choice until Dawsome closes, through File → New and Open (Quantize's too, since
+    0.1.9).
   - **The grid** reads as the playlist's does (**Reading the grid**, under **Playlist**): a
     ruler of bar numbers over it, a double line and a brighter number every fourth bar, every
     other bar shaded a little lighter, and finer lines (beats, steps, half steps) that fade in
@@ -265,7 +353,7 @@ Dawsome is not affiliated with Dawesome, the plugin maker, whose name sounds the
   clicked), a double-click on an empty spot of the strip under the ruler where the handles sit
   adds one there (a double-click on the waveform below it still selects the whole sound);
   drag a handle to move its marker, right-click or double-click the handle to remove it, and
-  **Clear slice markers** on the row under the ops removes them all, which also counts them.
+  **Clear all** on the Slices row, under the Edit row, removes them all; the foot line counts them at its right.
   Each is one undo step. While Snap to zero is lit a marker lands on the nearest point within
   2 ms where the wave rises through zero (Alt, or Alt+M: where you put it). A sound holds 256
   slice markers at most, none on its first frame or at its end; a marker refused says why on
@@ -279,14 +367,14 @@ Dawsome is not affiliated with Dawesome, the plugin maker, whose name sounds the
   through zero.
   Found markers are drawn dimmer, with a hollow handle; drag one and it becomes one of your own
   (one step); right-click or double-click removes it, as with yours. Once hits were found a
-  **sensitivity** slider (0 to 100, 50 at first: the hits the transient marks show) sits beside
-  the buttons, on a row of its own in a narrow window: drag it right to find softer hits, left
+  **Sensitivity** slider (0 to 100, 50 at first: the hits the transient marks show) sits beside
+  Find hits: drag it right to find softer hits, left
   for only the clearest; the found markers follow as you drag, your own stay, and letting go is
   one undo step (Esc while dragging lets the drag go unkept). The Up and Down arrow keys, or
-  Ctrl and the mouse wheel, over the slider move it one at a time, each move one undo step. **Clear found hits** removes the found markers and keeps yours; Clear slice
-  markers removes both. The row counts both ("12 slice markers · 9 found"); when none are found
-  it says so and what to try, and past 256 slice markers in all it keeps the strongest hits and
-  says how many it found. The finder is the transient marks' own: good at clear hits (drums,
+  Ctrl and the mouse wheel, over the slider move it one at a time, each move one undo step. **Clear found** removes the found markers and keeps yours; Clear all
+  removes both. The foot line counts both ("12 slice markers · 9 found"); when none are found
+  the Slices row says so and what to try, and past 256 slice markers in all Find hits keeps the
+  strongest hits and the row says how many it found. The finder is the transient marks' own: good at clear hits (drums,
   plucks, short notes), poor at soft or legato material (pads, bowed or sung lines), where you
   place markers by hand. While the editor first reads a long sound, Find hits says so and waits.
   `dawsome onsets <sound> [--sensitivity N] [--slice-markers] [--json]` prints the same hits or
@@ -568,6 +656,29 @@ Dawsome is not affiliated with Dawesome, the plugin maker, whose name sounds the
   that restarts is made again from its state; plugin state is saved in the project (a VST3
   plugin's as `.vstpreset` data), and kept when the plugin is missing. A VST3 plugin that delays
   its sound says so in its parameter window and its hint (CLAP plugins report no delay here).
+- **Plugin presets** (CLAP and VST3): the parameter window's Presets page (its heading's switch, or
+  Presets… in a plugin channel's menu or a plugin effect's mixer menu) lists the plugin's own
+  presets by category, found by a child process (a plugin that crashes or hangs leaves those
+  listed before it; the footer says why the list stopped) and kept per plugin file; a filter box
+  (name, category, maker, tag; Esc clears it); a click loads a preset, Up and Down the next and
+  the one before, each load one undo step ("Plugin settings"), the last loaded marked until an
+  undo takes it back; Rescan makes the list again. A refused load changes nothing and says why;
+  a plugin that loads presets only while audio plays is said not to have loaded yet while the
+  app is stopped and silent, and its preset lands when audio next runs. While a filter is typed
+  the footer counts what it keeps ("12 of 637 presets").
+- **VST3 preset files**: a VST3 plugin's Presets page lists the `.vstpreset` files in the
+  standard folders, each holding `<maker>/<plugin name>/` (characters `\*?/:<>|` in either name
+  become `_`): on Linux `~/.vst3/presets`, `/usr/share/vst3/presets`,
+  `/usr/local/share/vst3/presets` and `vst3/presets` beside the program; on Windows
+  `Documents\VST3 Presets`, `%APPDATA%\VST3 Presets`, `%PROGRAMDATA%\VST3 Presets` and
+  `VST3 Presets` beside the program (the folders the VST3 SDK names). A file is listed when its
+  header names the plugin; subfolders are its categories (files at the top come first, under no
+  heading), its name the file's. No plugin code runs to list them, and the list is made afresh
+  each time the page opens. A load reads the whole file and checks it: a file cut short, broken
+  inside or made for another plugin changes nothing and says why. It is one undo step, the
+  project then holding the file's states. With none, the page says where to put them (the first
+  folder). `dawsome-app --vst3-preset-path <dir>` (repeatable) lists from those folders
+  instead.
 - **Undo**: every edit, 500 steps back.
 
 ## Swing
@@ -1093,7 +1204,25 @@ In the app:
   unticked and says "pick a role"; one that plays no notes (an audio or input channel) is listed
   dim. The menu changes a part, and picking one ticks the channel. Next opens the Jam window on
   the channels ticked; Cancel or Esc closes the prompt. The button is greyed, its tip saying why,
-  while the project is not in 4/4, its PPQ is not a multiple of 8, or the rack is empty.
+  while the project is not in 4/4, its PPQ is not a multiple of 8, or the rack is empty and the
+  instrument sets that come with Dawsome are not installed.
+- **The genre's sounds**: with the instrument sets that come with Dawsome installed, the prompt
+  also offers **Use the genre's sounds**, ticked when no channel on the rack has a part found
+  (an empty rack among them). Ticked, Next adds the genre's band to the end of the rack, one
+  undo step, each channel named as the Library names its set: a drum set, a bass, a chords and
+  a melody instrument picked for the genre (Lo-fi: Acoustic Drums, Electric Bass, Dreamy EP and
+  Acoustic Guitar; Boom bap: Acoustic Drums, Bass Guitar, Upright Knight and Strings; Trap:
+  Electronic Drums, Bass 808 low, Pad warm and Marimba; Drill: Electronic Drums, Bass 808 high,
+  Upright Piano and Choir Pad; EDM / house: Electronic Drums, Synth Bass, Drawbar Organ and
+  Pluck; Phonk: Electronic Drums, Bass 808 low, Sweep Pad and Lead; Afrobeats: Acoustic Drums,
+  Bass synth, Electric Piano and Electric Guitar). For each part the first row playing it (not
+  locked) switches to the genre's instrument, and a part no row plays gets a row of its own;
+  your channels stay on the rack as they are. Each genre also has its own keys on the two drum
+  sets that come with Dawsome, played whatever the rack holds: on the electronic drums Trap and
+  Phonk play the 808 kick (key 24), Drill the short bd_sone (34), EDM / house bd_haus (30), and
+  each takes sn_dub (39) as its clap; on the acoustic drums the genres with a clap take the
+  rimshot (40), Afrobeats the pedal hat (44) as its shaker and the high tom (48) as its perc,
+  Phonk the ride bell (53) as its cowbell.
 - **The Jam window** is a window of its own, as Settings is, 600 by 560 at a zoom of 100 % (it
   grows with the zoom), which you cannot resize; on a screen with less room than that (its
   height less 80 for the title bar and a desktop panel) it opens smaller, down to 420 by 400,
@@ -1105,7 +1234,12 @@ In the app:
   and **Bars** (4 or 8) on the left; **Key** (a root, C to B, and its scale: the project's key
   when it has one, else A minor), **Swing** (the genre's, 50 % to 75 %) and **Seed** (with a die
   beside it that puts a fresh seed in the field for the next roll, rolling nothing) on the
-  right. Under them the **Roll** button across the window, with a line under it saying what a
+  right. Under them, while the sets that come with Dawsome are installed, **Genre's sounds**:
+  ticked, a new genre swaps the instrument of each row playing a channel the Jam added (not
+  locked, not switched by hand, still playing the set the Jam gave it) for the new genre's,
+  the rolled parts moved onto it at once, one undo step; unticked, a new genre changes no
+  instrument. Ticking it puts the genre's band in as the prompt's Next does. Then the **Roll**
+  button across the window, with a line under it saying what a
   roll does now. Then the channel table, a row per channel in the rack's order: its instrument
   (a menu), its part (a menu: Drums, Bass, Chords, Melody), **Lock**, its own die and **×**; and
   last **+ Add instrument…**, a menu of the rack's channels not in the Jam, each with the part
@@ -1131,12 +1265,22 @@ In the app:
   pattern on the playlist from the bar line at or before the song position (the playhead while
   the song plays, else where it plays from), on the first track free there, else on a new track,
   as one undo step. **Close**, Esc or the window's close button leave what was rolled, a
-  pattern like any other.
+  pattern like any other; the channels the genre's sounds added leave the rack with the window
+  only while they are exactly as the Jam left them (a band never rolled, or an instrument
+  switched away from): no note in any pattern, no automation, and the Jam's set, name, volume,
+  pan, mute and mixer routing. That is one undo step that Undo takes back. A channel with
+  notes, or one you renamed, turned up or down, panned, muted or routed, stays. Accept adds no undo step: an Undo after it takes back the last
+  roll, and the band's channels stay.
 - **Lock** keeps a channel's notes: a roll writes every part from the new seed, then puts the
   locked channels' notes back from the roll before (repeated or cut to the bars). A channel's
   die rolls that channel alone, keeping every other one the same way. While a kept channel plays
   chords, bass or melody, the roll passes over seeds until one picks the chord progression the
-  kept part was written over (within 64 seeds), so the parts fit.
+  kept part was written over (within 64 seeds), so the parts fit. In trap the kick loops every
+  two bars (the last bar may add a pickup) and the bass (the 808) plays on the kick: its notes start on
+  the kicks and hold to the next one, and it is laid after the kept parts are back, so rolling
+  the 808 alone, or with the drums locked, follows the kick the pattern keeps. A kept 808 stays
+  as it was: after rolling the drums alone, roll the 808 too to put it back on the new kick.
+  With no kick in the Jam, the 808 plays its own shapes.
 - **The piano roll** shades the keys outside the project's key, rows and keyboard both, while its
   own Scale chooser is off; with a scale chosen there, that scale's shading shows instead. A
   project without a key shades nothing.

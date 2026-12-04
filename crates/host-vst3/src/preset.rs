@@ -20,7 +20,8 @@ pub(crate) struct Preset<'a> {
 
 const MAGIC: &[u8; 4] = b"VST3";
 const VERSION: i32 = 1;
-const HEADER: usize = 4 + 4 + 32 + 8;
+/// The header's length: what [`class_of`] reads.
+pub(crate) const HEADER: usize = 4 + 4 + 32 + 8;
 const LIST: &[u8; 4] = b"List";
 const COMPONENT: &[u8; 4] = b"Comp";
 const CONTROLLER: &[u8; 4] = b"Cont";
@@ -58,13 +59,7 @@ pub(crate) fn write(class: &str, component: &[u8], controller: Option<&[u8]>) ->
 /// The preset `file` holds; `None` when it is not a preset file with a component chunk, every
 /// offset and size inside it.
 pub(crate) fn parse(file: &[u8]) -> Option<Preset<'_>> {
-    if file.len() < HEADER || &file[..4] != MAGIC {
-        return None;
-    }
-    let class = std::str::from_utf8(&file[8..40]).ok()?;
-    if !class.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return None;
-    }
+    let class = class_of(file)?;
     let list_at = usize::try_from(read_i64(file, 40)?).ok()?;
     if file.get(list_at..list_at.checked_add(4)?)? != LIST {
         return None;
@@ -91,6 +86,19 @@ pub(crate) fn parse(file: &[u8]) -> Option<Preset<'_>> {
         component: component?,
         controller,
     })
+}
+
+/// The class id's text a preset file's header names (its first [`HEADER`] bytes are enough);
+/// `None` when they are not a preset file's header.
+pub(crate) fn class_of(header: &[u8]) -> Option<&str> {
+    if header.len() < HEADER || &header[..4] != MAGIC {
+        return None;
+    }
+    let class = std::str::from_utf8(&header[8..40]).ok()?;
+    class
+        .bytes()
+        .all(|byte| byte.is_ascii_hexdigit())
+        .then_some(class)
 }
 
 fn read_i64(file: &[u8], at: usize) -> Option<i64> {

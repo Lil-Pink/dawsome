@@ -262,6 +262,25 @@ impl App {
     }
 
     /// What `input` does now: the message it stands for, or none.
+    /// Up or Down, with no modifier, in the parameter window while it shows its Presets page:
+    /// the next preset of its list loaded, or the one before.
+    fn preset_step_key(&self, input: &KeyInput) -> Option<Message> {
+        let on_page = self.params.window == Some(input.window)
+            && self.params.page == crate::ui::param_window::Page::Presets;
+        if !on_page || !input.modifiers.is_empty() {
+            return None;
+        }
+        let by = match input.key {
+            Key::Named(key::Named::ArrowUp) => -1,
+            Key::Named(key::Named::ArrowDown) => 1,
+            _ => return None,
+        };
+        let owner = self.panel.as_ref()?.owner;
+        Some(Message::PluginPreset(
+            super::presets::PluginPresetMessage::Step { owner, by },
+        ))
+    }
+
     pub(super) fn key_message(&mut self, input: KeyInput) -> Option<Message> {
         if let (Some(code), Key::Character(typed)) = (input.code, &input.key) {
             self.typing.labels.saw(code, typed);
@@ -284,6 +303,11 @@ impl App {
         }
         if input.key == Key::Named(key::Named::Escape) {
             return Some(Message::Escape(input.window));
+        }
+        // Up and Down on the parameter window's Presets page load the next preset and the one
+        // before, as the window's own keys, whatever the main window binds them to.
+        if let Some(message) = self.preset_step_key(&input) {
+            return Some(message);
         }
         // A report's one answer is OK: Enter gives it, as Esc does.
         if input.key == Key::Named(key::Named::Enter) && self.files.showing_report() {

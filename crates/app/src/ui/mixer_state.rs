@@ -58,6 +58,9 @@ pub const EFFECT_MENU: [&str; 1] = ["Remove"];
 /// channel's menu names it (it read "Generic parameters" while it opened a strip in the main
 /// window).
 pub const PLUGIN_PARAMS_ROW: &str = "Parameters\u{2026}";
+/// The row after it: the parameter window on its Presets page, as a plugin channel's menu
+/// names it.
+pub const PLUGIN_PRESETS_ROW: &str = "Presets\u{2026}";
 
 /// The most of a plugin effect's parameters its block shows as knobs: the first of those not
 /// hidden. Its parameter window (its menu's Parameters…) has them all.
@@ -169,6 +172,8 @@ pub enum MixerCommand {
     OpenPlugin(EffectId),
     /// Open this plugin effect's parameter window.
     PluginParams(EffectId),
+    /// A plugin effect's menu's Presets…: its parameter window on its Presets page.
+    PluginPresets(EffectId),
     /// Start dragging knob `index` of this plugin effect (among its parameters that are not
     /// hidden).
     DragPlugin { effect: EffectId, index: usize },
@@ -1087,6 +1092,9 @@ impl MixerState {
             }
             Menu::Effect { effect } if row == EFFECT_MENU.len() => {
                 Some(MixerCommand::PluginParams(effect))
+            }
+            Menu::Effect { effect } if row == EFFECT_MENU.len() + 1 => {
+                Some(MixerCommand::PluginPresets(effect))
             }
             Menu::Effect { effect } => Some(MixerCommand::Edit(Edit::RemoveEffect { id: effect })),
         }

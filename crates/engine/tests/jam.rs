@@ -164,7 +164,7 @@ fn as_printed(jam: &jam::JamPattern) -> Value {
 fn every_case_writes_the_oracles_pattern() {
     let want = expected();
     let cases = want["cases"].as_object().expect("cases");
-    assert_eq!(cases.len(), 20);
+    assert_eq!(cases.len(), 27);
     for (name, case) in cases {
         let (request, _, _) = request(case);
         let got = as_printed(&jam::write(&request));

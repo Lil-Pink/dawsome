@@ -1,7 +1,10 @@
 //! The rack's and the playlist's own edits: a channel renamed, deleted with its notes and put
 //! back, cloned and the clone taken out; a track deleted with its clips and put back. Each
-//! expected document is the fixture with the change written out by hand, and each inverse
-//! gives the fixture's bytes back.
+//! expected document but one is the fixture with the change written out by hand, and each
+//! inverse gives the fixture's bytes back. The one is `a_track_deletes_with_its_clips`: its
+//! expected document is a clone with the track and its clips taken out, written by `to_json`,
+//! so it holds the edit to what lies outside that (the track's text gone, `next_track_id`
+//! kept, the inverse's bytes).
 
 use std::fs;
 use std::path::{Path, PathBuf};

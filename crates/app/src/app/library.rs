@@ -422,6 +422,18 @@ impl App {
     /// is added with ([`sets::added_sound`]: the 808 basses cutting themselves), for one step.
     fn new_instrument_channel(&self, sfz: &Path, name: &str) -> (ChannelId, Vec<Edit>) {
         let id = self.session.project().next_channel_id;
+        (id, self.instrument_channel_edits(id, sfz, name))
+    }
+
+    /// The edits adding the set whose main file is `sfz` as instrument channel `id` called
+    /// `name` at the end of the rack, with the sound settings the set is added with
+    /// ([`sets::added_sound`]); `id` must be the project's next channel id as they apply.
+    pub(super) fn instrument_channel_edits(
+        &self,
+        id: ChannelId,
+        sfz: &Path,
+        name: &str,
+    ) -> Vec<Edit> {
         let mut edits = vec![Edit::AddInstrumentChannel {
             id,
             name: name.to_owned(),
@@ -431,7 +443,7 @@ impl App {
         if !sound.is_default() {
             edits.push(Edit::SetChannelSound { channel: id, sound });
         }
-        (id, edits)
+        edits
     }
 
     /// Adds the set whose main file is `sfz` to the end of the rack as an instrument channel
@@ -599,7 +611,7 @@ impl App {
 }
 
 /// `edits` as one undo step: the edit alone, else a transaction of them in order.
-fn one_step(mut edits: Vec<Edit>) -> Edit {
+pub(super) fn one_step(mut edits: Vec<Edit>) -> Edit {
     if edits.len() == 1 {
         edits.remove(0)
     } else {

@@ -27,6 +27,28 @@ is built with: the one place they are tuned, so a number is never written twice.
              chance(p)), nothing when fixed; then, when it plays, its velocity: base - jitter(16)
              hundredths, or a fixed velocity with no draw. Every velocity is then held to
              0.30..1.00
+  groove     a variant with cycle_bars n (trap's kick) draws its parts on bars 0 to n-1 and keeps
+             each part's hits (velocities too); every later bar plays the hits bar (bar mod n)
+             kept, part by part, with no draw; a last-bar part draws on the last bar either way
+             (trap's kick: bars 2, 3 are bars 0, 1 again, and the last bar may add a pickup)
+  follow     a bass variant with follow_kick (trap's both): at the start of the bass channel's
+             turn, before its bars, the slots: for each of the table's cycle_bars bars, each
+             step 0 to 15: chance(octave_down) when the table gives it, then, when it did not
+             drop, chance(next_degree) when given, then jitter(jitter); then its parts draw bar
+             by bar as without it. When every channel is written (and a roll's kept parts are in
+             place, below), the kick: the first drums part (rack order) whose map has a kick, its
+             notes on that key. With a kick, each such bass is laid on it instead of its parts: a
+             note on every kick tick, lasting to the next kick in its bar or to the bar's end, at
+             most max_length steps; the bar's first note the bar's chord root at base, every
+             later one the pitch of its step's slot in bar (bar mod cycle_bars) at later_base,
+             each less its slot's jitter, held to 0.30..1.00; then fitted to its range. Without a
+             kick (no drums channel, a map with no kick, or a kick part with no hit) the bass is
+             its parts'
+  keeping    a roll that keeps channels (a lock, or one channel's own roll: every other kept)
+             writes the whole Jam from its seed, then each kept channel's part (notes, role,
+             dropped count) is the previous roll's, repeated from its start to fill the bars and
+             cut at the end; a kept bass is never laid again, a bass not kept is laid on the
+             kick then in place (a kept kick too)
   grid       16 steps a bar of 4/4, a step ppq/4 ticks (24 at 96), a half step ppq/8 (12); a
              Jam needs a PPQ that is a multiple of 8, so a half step is whole ticks (the edit and
              the command refuse any other, and every project here is at 96)
@@ -122,6 +144,27 @@ Cases (each request p36_<genre>_<seed>[_<what>].json names its project, flags an
   lofi_1_sustained  lofi_1 with the melody (channel 4) sustained: the same notes, since lo-fi's
                     12-step cap already lets each of that roll's reach the next
   trap_1_sustained  trap_1 with the melody sustained (trap's melody is the choppiest)
+  trap_2, trap_4    8 bars (A minor seed 2, E minor seed 4): the kick's loop four times, the
+                    808 on every kick
+  trap_3            C major, 4 bars
+  trap_5_bass_first the bass first in the rack (p36_bass_first.json): it is laid on the kick
+                    the drums after it play
+  trap_1_no_kick    a drum map with no kick: the bass is its parts' (trap's table as before)
+  trap_1_no_drums   no drums channel: the same
+  trap_1_narrow_bass the 808 on 36..42 (C to F#), narrower than an octave: laid on the kick,
+                    then fitted: its E and F stay, its G and A drop
+Keeps (p36_expected.json "keeps", run through the engine's jam::write and jam::write_keeping
+by crates/cli/tests/jam.rs: the command has no lock): each is the band (or the bass first), A
+minor, a roll of seed `before`, then a roll that keeps `keep`, its seed the first after
+`before` whose progression is the same (as the window looks for one when a kept part plays
+harmony):
+  trap_bass_alone   the bass's own roll: the drums, chords and melody kept, the new bass laid on
+                    the kept kick
+  trap_drums_alone  the drums' own roll (the bass locked or not: one channel's roll keeps every
+                    other): the bass stays the old roll's, on the old kick
+  trap_drums_locked_8 the drums locked, 4 bars to 8: the kick repeated (its last bar twice), the
+                    bass laid on it
+  trap_bass_first_drums_locked the bass first in the rack, the drums locked: laid on the kept kick
   house_1_shared_key  house, A minor, seed 1, one drum channel whose kick and snare share key 36
                     (kick=36,snare=36,chat=42): the only case where two hits meet on a tick and key
 Files:
@@ -131,6 +174,7 @@ Files:
   p36_band_strings.json the band with "Strings" on p36_sets/strings (set.json's category
                     Strings, one tone on every key) where the synth "Lead" was: the app plays it
                     sustained, as lofi_1_sustained
+  p36_bass_first.json the band's channels with the bass first: 1 "Bass", 2 "Drums"
   p36_kit.json      samplers "Kick", "Snare", "Hat closed" on p36_sets/drums/hit.wav
   p36_keyed.json    the band with the key D dorian; p36_waltz.json the band in 3/4 (refused)
   p36_expected.json each case's request file, the pattern --print gives and the saved project's
@@ -263,6 +307,16 @@ def load_melody(d):
         rest = (drawn["rest_light"]["chance"], drawn["rest_light"]["cap"]) if "rest_light" in drawn else None
     return {"count": count, "rest_light": rest, "starts": d["starts"], "late": d.get("late"),
             "low": d.get("low", 60), "high": d.get("high", 72), "max_length": d["max_length"]}
+Variant = namedtuple("Variant", "parts cycle follow")
+def load_follow(d):
+    """A bass variant's follow_kick: its numbers, None for a chance the file leaves out."""
+    if d is None: return None
+    return {"cycle": d["cycle_bars"], "base": d["base"], "later_base": d["later_base"],
+            "jitter": d.get("jitter", DEFAULT_JITTER), "octave_down": d.get("octave_down"),
+            "next_degree": d.get("next_degree"), "max_length": d["max_length"]}
+def load_variant(v):
+    return Variant([load_part(p) for p in v["parts"]], v.get("cycle_bars"),
+                   load_follow(v.get("follow_kick")))
 PARTS = VOICES + ["chords", "bass", "melody"]
 def load_genres(path):
     with open(path, encoding="utf-8") as f: data = json.load(f)["genres"]
@@ -272,10 +326,10 @@ def load_genres(path):
                  "swing": t["swing_tenths"], "sevenths": t["sevenths"],
                  "minor": t["minor_progressions"], "major": t["major_progressions"],
                  "melody": [load_melody(m) for m in t["melody"]]}
-        # Each part a list of variants: a voice's, the chords' and the bass's each a list of
-        # parts, the melody's each a melody table.
+        # Each part a list of variants: a voice's, the chords' and the bass's each its parts
+        # (with its cycle and follow_kick, when given), the melody's each a melody table.
         for part in VOICES + ["chords", "bass"]:
-            table[part] = [[load_part(p) for p in v["parts"]] for v in t[part]]
+            table[part] = [load_variant(v) for v in t[part]]
         out[gid] = table
     return out
 GENRES = load_genres(GENRES_JSON)
@@ -304,6 +358,71 @@ def play_parts(rng, parts, last):
     return out
 
 
+def play_variant(rng, variant, bar, last, replay):
+    """A variant's hits in one bar. Not cycled: play_parts'. Cycled: on the cycle's own bars each
+    part draws and its hits are kept in `replay` by (bar, part); a later bar plays, part by part,
+    the hits kept for (bar mod cycle, part) with no draw; a last-bar part draws on the last bar."""
+    if variant.cycle is None: return play_parts(rng, variant.parts, last)
+    out = []
+    for i, part in enumerate(variant.parts):
+        at = (bar % variant.cycle, i)
+        if bar < variant.cycle or part[0] == "last_bar":
+            hits = play_parts(rng, [part], last)
+            if part[0] != "last_bar": replay[at] = hits
+        else:
+            hits = replay[at]
+        out += hits
+    return out
+
+
+def follow_slots(rng, f):
+    """follow_kick's slots: for each bar of its cycle, each step 0 to 15, the pitch a later note
+    there plays and its velocity jitter."""
+    slots = []
+    for _ in range(f["cycle"]):
+        row = []
+        for _ in range(16):
+            if f["octave_down"] is not None and rng.chance(f["octave_down"]): pitch = "octave_down"
+            elif f["next_degree"] is not None and rng.chance(f["next_degree"]): pitch = "next_degree"
+            else: pitch = "root"
+            row.append((pitch, rng.jitter(f["jitter"])))
+        slots.append(row)
+    return slots
+
+
+def kick_ticks(parts):
+    """The kick a bass follows: the first drums part whose map has a kick, its notes on that key."""
+    for c, role, notes in parts:
+        if role[0] == "drums" and role[1].get("kick") is not None:
+            return sorted({t for t, l, k, v in notes if k == role[1]["kick"]})
+    return []
+
+
+def lay(f, slots, kicks, root, scale, progression):
+    """A follow_kick bass on the kick's ticks, before its range."""
+    notes = []
+    for i, t in enumerate(kicks):
+        bar, step = t // BAR, (t % BAR) // STEP
+        bar_end = (bar + 1) * BAR
+        later = [n for n in kicks[i + 1:] if n < bar_end]
+        length = min((later[0] if later else bar_end) - t, f["max_length"] * STEP)
+        first = i == 0 or kicks[i - 1] // BAR != bar
+        pitch, jit = slots[bar % f["cycle"]][step]
+        pitch, base = ("root", f["base"]) if first else (pitch, f["later_base"])
+        v = max(VELOCITY_FLOOR, min(VELOCITY_CEILING, base - jit))
+        notes.append((t, length, bass_note(root, scale, progression[bar % len(progression)], pitch), v))
+    return notes
+
+
+def repeated(notes, was, end):
+    """A kept part's notes from a pattern `was` ticks long, repeated to fill `end` and cut there."""
+    out, offset = [], 0
+    while was > 0 and offset < end:
+        out += [(t + offset, l, k, v) for t, l, k, v in notes if t + offset < end]
+        offset += was
+    return out
+
+
 def tick_of(bar, h): return bar * BAR + h.step * STEP + (HALF if h.half else 0)
 
 
@@ -326,10 +445,11 @@ def fit(notes, key_range):
     return sorted(fitted.values(), key=lambda n: (n[0], n[2])), dropped
 
 
-def write(genre, root, scale, bars, seed, channels, ranges=None, sustained=()):
+def write(genre, root, scale, bars, seed, channels, ranges=None, sustained=(), kept=None):
     """The Jam: (progression, [(channel, role, [(tick, length, key, velocity hundredths)])],
     [(channel, the note replaced, the velocity that replaced it)], {channel: notes dropped},
-    the tempo in BPM, {part: the variant picked, from 0})."""
+    the tempo in BPM, {part: the variant picked, from 0}). `kept`: (a previous Jam's parts, its
+    dropped counts, its bars, the channels whose parts this roll keeps)."""
     ranges = ranges or {}
     dropped = {}
     assert PPQ % 8 == 0, "a Jam needs a PPQ that is a multiple of 8"
@@ -344,6 +464,7 @@ def write(genre, root, scale, bars, seed, channels, ranges=None, sustained=()):
     picked = {part: table[part][picks[part]] for part in PARTS}
     degree = lambda bar: progression[bar % len(progression)]
     parts = []
+    followers = []
     for channel, role in channels:
         notes = {}
         def put(tick, length, key, v):
@@ -351,20 +472,25 @@ def write(genre, root, scale, bars, seed, channels, ranges=None, sustained=()):
             notes[(tick, key)] = (tick, length, key, v)
         if role[0] == "drums":
             drum_map = role[1]
+            replays = {voice: {} for voice in VOICES}
             for bar in range(bars):
                 for voice in VOICES:
                     key = drum_map.get(voice)
                     if key is None: continue
-                    for h, v in play_parts(rng, picked[voice], bar == bars - 1):
+                    for h, v in play_variant(rng, picked[voice], bar, bar == bars - 1, replays[voice]):
                         put(tick_of(bar, h), 0, key, v)
         elif role[0] == "chords":
+            replay = {}
             for bar in range(bars):
                 stack = chord(root, scale, degree(bar), table["sevenths"])
-                for h, v in play_parts(rng, picked["chords"], bar == bars - 1):
+                for h, v in play_variant(rng, picked["chords"], bar, bar == bars - 1, replay):
                     for key in stack: put(tick_of(bar, h), h.length * STEP, key, v)
         elif role[0] == "bass":
+            follow = picked["bass"].follow
+            if follow is not None: followers.append((channel, follow, follow_slots(rng, follow)))
+            replay = {}
             for bar in range(bars):
-                for h, v in play_parts(rng, picked["bass"], bar == bars - 1):
+                for h, v in play_variant(rng, picked["bass"], bar, bar == bars - 1, replay):
                     put(tick_of(bar, h), h.length * STEP, bass_note(root, scale, degree(bar), h.pitch), v)
         elif role[0] == "melody":
             m = picked["melody"]; pool = melody_pool(root, scale); previous = None
@@ -401,6 +527,20 @@ def write(genre, root, scale, bars, seed, channels, ranges=None, sustained=()):
         if role[0] != "drums": written, dropped[channel] = fit(written, ranges.get(channel))
         else: dropped[channel] = 0
         parts.append((channel, role, written))
+    if kept is not None:
+        old_parts, old_dropped, old_bars, keep = kept
+        old = {c: (r, n) for c, r, n in old_parts}
+        for i, (c, role, notes) in enumerate(parts):
+            if c in keep and c in old:
+                parts[i] = (c, old[c][0], repeated(old[c][1], old_bars * BAR, bars * BAR))
+                dropped[c] = old_dropped[c]
+                followers = [f for f in followers if f[0] != c]
+    kicks = kick_ticks(parts)
+    if kicks:
+        for c, follow, slots in followers:
+            i = [p[0] for p in parts].index(c)
+            laid, dropped[c] = fit(lay(follow, slots, kicks, root, scale, progression), ranges.get(c))
+            parts[i] = (c, parts[i][1], laid)
     return progression, parts, replaced, dropped, tempo, picks
 
 
@@ -466,6 +606,27 @@ CASES = {
     "trap_1_sustained": request("p36_band.json", "trap", 1, "A", "minor", sustained=[4]),
     "house_1_shared_key": request("p36_band.json", "house", 1, "A", "minor",
                                   roles=["1=drums:kick=36,snare=36,chat=42"]),
+    "trap_2": request("p36_band.json", "trap", 2, "A", "minor", bars=8),
+    "trap_3": request("p36_band.json", "trap", 3, "C", "major"),
+    "trap_4": request("p36_band.json", "trap", 4, "E", "minor", bars=8),
+    "trap_5_bass_first": request("p36_bass_first.json", "trap", 5, "A", "minor",
+                                 roles=["1=bass", "2=drums", "3=chords", "4=melody"]),
+    "trap_1_no_kick": request("p36_band.json", "trap", 1, "A", "minor",
+                              roles=["1=drums:snare=38,clap=39,chat=42,ohat=46", "2=bass",
+                                     "3=chords", "4=melody"]),
+    "trap_1_no_drums": request("p36_band.json", "trap", 1, "A", "minor",
+                               roles=["2=bass", "3=chords", "4=melody"]),
+    "trap_1_narrow_bass": request("p36_band.json", "trap", 1, "A", "minor", ranges=["2=36-42"]),
+}
+
+BAND_CHANNELS = [(1, ("drums", dict(GM))), (2, ("bass",)), (3, ("chords",)), (4, ("melody",))]
+BASS_FIRST_CHANNELS = [(1, ("bass",)), (2, ("drums", dict(GM))), (3, ("chords",)), (4, ("melody",))]
+KEEPS = {
+    "trap_bass_alone": {"channels": BAND_CHANNELS, "before": 1, "bars": (4, 4), "keep": [1, 3, 4]},
+    "trap_drums_alone": {"channels": BAND_CHANNELS, "before": 1, "bars": (4, 4), "keep": [2, 3, 4]},
+    "trap_drums_locked_8": {"channels": BAND_CHANNELS, "before": 1, "bars": (4, 8), "keep": [1]},
+    "trap_bass_first_drums_locked": {"channels": BASS_FIRST_CHANNELS, "before": 5, "bars": (4, 4),
+                                     "keep": [2]},
 }
 
 
@@ -526,7 +687,8 @@ PROJECTS = {"p36_band.json": project(9, BAND),
             "p36_band_strings.json": project(4, BAND_STRINGS),
             "p36_keyed.json": project(11, BAND, key=key_json(ROOTS[KEYED[0]], KEYED[1])),
             "p36_waltz.json": project(10, BAND, signature=(3, 4)),
-            "p36_kit.json": project(2, KIT)}
+            "p36_kit.json": project(2, KIT),
+            "p36_bass_first.json": project(9, [dict(BAND[1], id=1), dict(BAND[0], id=2)] + BAND[2:])}
 
 
 # ---------- the answers ----------
@@ -568,6 +730,33 @@ def answer(case):
             (root, scale, parts, replaced, ranges, dropped))
 
 
+def keep_case(name):
+    """A keeping roll: the case's description, both rolls, and the kept roll's parts."""
+    k = KEEPS[name]
+    root, scale = ROOTS["A"], "minor"
+    first = write("trap", root, scale, k["bars"][0], k["before"], k["channels"])
+    seed = next(s for s in range(k["before"] + 1, 10000)
+                if write("trap", root, scale, 4, s, [])[0] == first[0])
+    rolled = write("trap", root, scale, k["bars"][1], seed, k["channels"],
+                   kept=(first[1], first[3], k["bars"][0], k["keep"]))
+    return k, first, seed, rolled
+
+
+def keeps():
+    out = {}
+    for name in KEEPS:
+        k, first, seed, rolled = keep_case(name)
+        out[name] = {
+            "genre": "trap", "key": key_json(ROOTS["A"], "minor"),
+            "channels": [[c, role[0]] for c, role in k["channels"]],
+            "before": {"seed": k["before"], "bars": k["bars"][0]},
+            "roll": {"seed": seed, "bars": k["bars"][1]}, "keep": k["keep"],
+            "progression": rolled[0],
+            "parts": [{"channel": c, "role": role[0], "notes": [list(n) for n in notes],
+                       "dropped": rolled[3][c]} for c, role, notes in rolled[1]]}
+    return out
+
+
 def harmony():
     """Chords per degree with and without sevenths, bass pitches and the melody's pool, for the
     roots A and C in every scale."""
@@ -595,7 +784,7 @@ def expected():
     cases = {case: answer(case)[0] for case in CASES}
     return {"rng": {"lofi_seed_1": rng_values("lofi", 1), "boombap_seed_1": rng_values("boombap", 1),
                     "splitmix64": [splitmix64(x) for x in (0, 1, GOLDEN)]},
-            "harmony": harmony(), "cases": cases}
+            "harmony": harmony(), "cases": cases, "keeps": keeps()}
 
 
 def files():
@@ -748,6 +937,61 @@ def sanity():
     assert fit([(0, 0, 50, 50), (24, 0, 90, 50)], (48, 60)) == ([(0, 0, 50, 50), (24, 0, 54, 50)], 0)
     assert fit([(0, 0, 30, 50)], (60, 76)) == ([(0, 0, 66, 50)], 0)
     assert fit([(0, 0, 38, 50)], (40, 46)) == ([], 1)
+    # Trap's groove: on each case with a kick, bar b's kick hits (steps and velocities) are bar
+    # (b mod 2)'s, but the last bar's, which holds them and may add the pickup on step 14 (some
+    # case does). The 808: with a kick, every note starts on a kick tick, none overlaps the next,
+    # none is longer than 8 steps or leaves its bar; without one, its starts are its table's.
+    def bar_hits(notes, key, bar):
+        return sorted((t - bar * BAR, v) for t, l, k, v in notes if k == key and t // BAR == bar)
+    pickups = 0
+    for case, (ans, (root, scale, parts, _, _, _)) in answers.items():
+        if CASES[case]["genre"] != "trap": continue
+        bars = CASES[case]["bars"]
+        kicks = kick_ticks(parts)
+        for c, role, notes in parts:
+            if role[0] == "drums" and "kick" in role[1]:
+                for bar in range(2, bars):
+                    same, got = bar_hits(notes, role[1]["kick"], bar % 2), bar_hits(notes, role[1]["kick"], bar)
+                    if bar < bars - 1: assert got == same, (case, bar)
+                    else:
+                        assert set(same) <= set(got) and {t for t, v in set(got) - set(same)} <= {14 * STEP}, (case, got)
+                        pickups += len(got) > len(same)
+            if role[0] != "bass": continue
+            picked = GENRES["trap"]["bass"][ans["print"]["variants"]["bass"] - 1]
+            if kicks:
+                assert notes and {t for t, l, k, v in notes} <= set(kicks), case
+                assert all(l <= 8 * STEP and t % BAR + l <= BAR for t, l, k, v in notes), case
+                assert all(a[0] + a[1] <= b[0] for a, b in zip(notes, notes[1:])), case
+            else:
+                steps = {h.step for p in picked.parts for h in p[1]}
+                assert {(t % BAR) // STEP for t, l, k, v in notes} <= steps, case
+    assert pickups > 0, "a last-bar pickup kick came up"
+    # The kicked 808 is not the table's (the no-kick case draws the same parts after the same
+    # drums but the kick's; the no-drums case draws them first: each its table's, pinned above).
+    bass_of = lambda case: [p for p in answers[case][1][2] if p[1][0] == "bass"][0][2]
+    assert bass_of("trap_1") != bass_of("trap_1_no_kick")
+    # The narrow 808 is trap_1's 808 fitted (the same ticks, octaves only), some notes dropped.
+    narrow = answers["trap_1_narrow_bass"][0]["print"]["channels"][1]
+    assert narrow["dropped"] > 0 and {(n["tick"], n["key"] % 12) for n in narrow["notes"]} <= \
+        {(t, k % 12) for t, l, k, v in bass_of("trap_1")}
+    # Keeps: the kept parts are the first roll's (repeated); a bass not kept is laid on the kick
+    # in the pattern; a kept bass is the first roll's, wherever the kick went.
+    for name in KEEPS:
+        k, first, seed, rolled = keep_case(name)
+        assert first[0] == rolled[0], name
+        before = {c: notes for c, role, notes in first[1]}
+        fresh = {c: notes for c, role, notes in write("trap", ROOTS["A"], "minor", k["bars"][1], seed, k["channels"])[1]}
+        end = k["bars"][1] * BAR
+        kicks = kick_ticks(rolled[1])
+        for c, role, notes in rolled[1]:
+            if c in k["keep"]: assert notes == repeated(before[c], k["bars"][0] * BAR, end), (name, c)
+            elif role[0] == "bass": assert {t for t, l, key, v in notes} <= set(kicks), (name, c)
+            else: assert notes == fresh[c], (name, c)
+    bass_alone = keep_case("trap_bass_alone")[3][1]
+    assert bass_of("trap_1") != bass_alone[1][2], "the bass rolled alone is a new bass"
+    assert keep_case("trap_drums_alone")[3][1][1][2] == bass_of("trap_1"), "the bass as it was"
+    locked = keep_case("trap_drums_locked_8")[3][1][0][2]
+    assert bar_hits(locked, 36, 3) == bar_hits(locked, 36, 7), "the old last bar twice"
     # The kit's channels each play their one voice on key 60.
     for c, role, notes in answers["lofi_6_kit"][1][2]:
         assert {k for t, l, k, v in notes} == {DEFAULT_KEY}

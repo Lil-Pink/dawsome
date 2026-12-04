@@ -752,9 +752,11 @@ fn rendered(project: &Path, out: &Path) -> Vec<u8> {
         quantize: true,
         count_in: true,
         save_to: None,
+        load_preset: None,
         stream_threshold: None,
         midi_events: None,
         cache_dir: None,
+        vst3_presets: Vec::new(),
         dump_notes_at: None,
         midi_out_log: None,
     };
@@ -2646,8 +2648,8 @@ fn p43_slices_on_keys_turns_the_mode_off_and_on_in_one_step() {
     assert_eq!(plain.slices_row().expect("a row").on_keys, None);
 }
 
-// Review suspicion 2: the marker row counts the slices as Slice to keys makes them (the
-// engine's `slice_starts`): a marker at or past the sound's end (its file shortened on disk)
+// A marker at or past the end: the marker row counts the slices as Slice to keys makes them
+// (the engine's `slice_starts`): a marker at or past the sound's end (its file shortened on disk)
 // is no slice, so markers 4800, 9600, 14400 and 30000 on the stairs' 19200 frames show 4 (not
 // 1 + 4), and Slice to keys makes 4 notes.
 #[test]
@@ -2666,4 +2668,158 @@ fn p43_the_row_counts_the_slices_slice_to_keys_makes() {
     send(&mut app, M::SliceToKeys);
     let pattern = &app.session.project().patterns[&dawsome_engine::project::PatternId(2)];
     assert_eq!(pattern.notes.len(), 4);
+}
+
+// The button rows at the first size, at 700 x 400 and at the least size, on the keyed stairs
+// with found markers (p43_found: the sensitivity slider, both Clears, Slices on keys and Play to
+// end), the drums with found hits (p42_drums_90) and a sound with no marker (p30_fades_stereo):
+// each group on one line (its words on one y), the lines each row takes, the captions shown only
+// where they cost no line, no words past the window less its padding, and the marker count at
+// the foot line's right. The lines are worked out from the bundled font's advances (gen_u1's
+// reader), not from the app: at 560 (536 across) the first row's 571 px in the compact spacing
+// do not fit, so Save as new file… and Close take a line of their own; the edit row's 518 fit,
+// compact and without the caption column (42); p43's slices row (661) breaks before Slice to
+// keys. At 700 (676 across) p43's slices row fits only compact and without the captions: 3
+// lines, not the normal spacing's 4. p42's and p30's rows fit at 700 as they are, captions too.
+#[test]
+fn the_rows_break_only_between_groups_at_each_size() {
+    use crate::ui::instrument_window::{HINT_HEIGHT, PADDING};
+    let groups: [&[&str]; 10] = [
+        &["Play", "Stop"],
+        &["Fit", "Zoom to selection"],
+        &["Undo", "Redo"],
+        &["Save as new file\u{2026}", "Close"],
+        &["Crop", "Delete", "Silence"],
+        &["Fade in", "Fade out"],
+        &["Gain", "0.0 dB", "Normalize"],
+        &["Find hits", "Sensitivity"],
+        &["Clear found", "Clear all"],
+        &["Slice to keys", "Slices on keys", "Play to end"],
+    ];
+    let rows: [&[&str]; 3] = [
+        &[
+            "Play",
+            "Stop",
+            "Fit",
+            "Zoom to selection",
+            "Snap to zero",
+            "Undo",
+            "Redo",
+            "Save as new file\u{2026}",
+            "Close",
+        ],
+        &[
+            "Crop",
+            "Delete",
+            "Silence",
+            "Fade in",
+            "Fade out",
+            "Gain",
+            "Normalize",
+            "Reverse",
+        ],
+        &[
+            "Find hits",
+            "Clear found",
+            "Clear all",
+            "Slice to keys",
+            "Slices on keys",
+            "Play to end",
+        ],
+    ];
+    let cases = [
+        (
+            "p43_found.json",
+            "3 slice markers \u{b7} 3 found",
+            [
+                ([900.0, 440.0], [1, 1, 1], true),
+                ([700.0, 400.0], [1, 1, 1], false),
+                ([560.0, 320.0], [2, 1, 2], false),
+            ],
+        ),
+        (
+            "p42_drums_90.json",
+            "11 slice markers \u{b7} 9 found",
+            [
+                ([900.0, 440.0], [1, 1, 1], true),
+                ([700.0, 400.0], [1, 1, 1], true),
+                ([560.0, 320.0], [2, 1, 1], false),
+            ],
+        ),
+        (
+            "p30_fades_stereo.json",
+            "No slice markers",
+            [
+                ([900.0, 440.0], [1, 1, 1], true),
+                ([700.0, 400.0], [1, 1, 1], true),
+                ([560.0, 320.0], [2, 1, 1], false),
+            ],
+        ),
+    ];
+    for (fixture, count, sizes) in cases {
+        for ([width, height], lines, captions) in sizes {
+            let (mut app, _player, editor) = on_marked(fixture);
+            let size = Size::new(width, height);
+            let _ = app.update(Message::Windowed(editor, WindowChange::Resized(size)));
+            let dump = super::super::layout_dump::dump(
+                app.view_window(editor),
+                size,
+                crate::zoom::Zoom::DEFAULT,
+                1.0,
+            );
+            let texts = dump["texts"].as_array().expect("texts");
+            let number = |text: &Value, key: &str| text[key].as_f64().expect("a number") as f32;
+            let at = |words: &str| {
+                texts
+                    .iter()
+                    .find(|text| text["text"] == words)
+                    .map(|text| number(text, "y"))
+            };
+            let case = format!("{fixture} at {width} x {height}");
+            for group in groups {
+                let ys: Vec<f32> = group.iter().filter_map(|words| at(words)).collect();
+                assert!(
+                    ys.windows(2).all(|pair| (pair[0] - pair[1]).abs() < 0.5),
+                    "{case}: {group:?} on one line: {ys:?}"
+                );
+            }
+            let mut bottom = f32::MIN;
+            for (row, words) in rows.iter().enumerate() {
+                let mut ys: Vec<f32> = words.iter().filter_map(|words| at(words)).collect();
+                ys.sort_by(f32::total_cmp);
+                ys.dedup_by(|a, b| (*a - *b).abs() < 0.5);
+                assert_eq!(
+                    ys.len(),
+                    lines[row],
+                    "{case}: row {}'s lines {ys:?}",
+                    row + 1
+                );
+                assert!(
+                    ys[0] > bottom,
+                    "{case}: row {} under the one before",
+                    row + 1
+                );
+                bottom = ys[ys.len() - 1];
+            }
+            assert_eq!(at("Edit").is_some(), captions, "{case}: the Edit caption");
+            assert_eq!(
+                at("Slices").is_some(),
+                captions,
+                "{case}: the Slices caption"
+            );
+            for text in texts {
+                let right = number(text, "x") + number(text, "width");
+                assert!(
+                    right <= width - PADDING + 0.01,
+                    "{case}: {} ends at {right}",
+                    text["text"]
+                );
+            }
+            let foot = at(count).expect("the marker count");
+            assert!(
+                foot >= height - HINT_HEIGHT,
+                "{case}: the count on the foot line"
+            );
+        }
+    }
 }

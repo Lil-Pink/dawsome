@@ -291,18 +291,9 @@ impl Catalogue {
     /// Writes the catalogue to `path`, sorted, through a temporary file renamed over it, so a
     /// reader never sees half a catalogue. Creates the directory.
     pub fn save(&self, path: &Path) -> io::Result<()> {
-        if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
-            fs::create_dir_all(dir)?;
-        }
         let mut text = serde_json::to_string(&self.clone().sorted()).map_err(io::Error::other)?;
         text.push('\n');
-        let mut temp = path.as_os_str().to_owned();
-        temp.push(format!(".{}.tmp", std::process::id()));
-        let temp = PathBuf::from(temp);
-        fs::write(&temp, text)?;
-        fs::rename(&temp, path).inspect_err(|_| {
-            let _ = fs::remove_file(&temp);
-        })
+        write_replacing(path, &text)
     }
 
     /// Files by path, each file's plugins by id.
@@ -405,17 +396,42 @@ impl Catalogue {
     }
 }
 
+/// Writes `text` to `path` through a temporary file renamed over it, so a reader never sees half
+/// a file. Creates the directory.
+pub(crate) fn write_replacing(path: &Path, text: &str) -> io::Result<()> {
+    if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+        fs::create_dir_all(dir)?;
+    }
+    // The process and a count of this process's writes: two threads writing one file at once
+    // (two preset index opens) never share a temporary file.
+    static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let write = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut temp = path.as_os_str().to_owned();
+    temp.push(format!(".{}.{write}.tmp", std::process::id()));
+    let temp = PathBuf::from(temp);
+    fs::write(&temp, text)?;
+    fs::rename(&temp, path).inspect_err(|_| {
+        let _ = fs::remove_file(&temp);
+    })
+}
+
 /// Where the catalogue lives: `dawsome/clap-catalogue.json` in the per-user cache folder,
 /// `$DAWSOME_CACHE_HOME` when that is an absolute path, else the platform's: `$XDG_CACHE_HOME`
 /// or `~/.cache` on Linux, `%LOCALAPPDATA%` on Windows. `None` without any. Why a variable of
 /// our own: tests and scripted runs move the folder the same way on every platform. The media
 /// crate finds its cache folder by the same rule; neither crate depends on the other.
 pub fn default_path() -> Option<PathBuf> {
+    Some(cache_home()?.join("clap-catalogue.json"))
+}
+
+/// `dawsome` in the per-user cache folder, by [`default_path`]'s rule: where the catalogue and
+/// the preset indexes are kept.
+pub fn cache_home() -> Option<PathBuf> {
     let cache = env::var_os("DAWSOME_CACHE_HOME")
         .map(PathBuf::from)
         .filter(|dir| dir.is_absolute())
         .or_else(dirs::cache_dir)?;
-    Some(cache.join("dawsome").join("clap-catalogue.json"))
+    Some(cache.join("dawsome"))
 }
 
 /// The directories CLAP plugins are installed in, in the order the CLAP standard gives:

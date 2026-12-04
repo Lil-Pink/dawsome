@@ -22,7 +22,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -45,7 +45,7 @@ const CHILD_OUTPUT_LIMIT: usize = 1 << 20;
 
 /// How long the end of a child's output is waited for after the child is gone, at least: the
 /// reader may not have run since the pipe closed.
-const OUTPUT_GRACE: Duration = Duration::from_millis(200);
+pub(crate) const OUTPUT_GRACE: Duration = Duration::from_millis(200);
 
 /// What starts the child line, so a plugin that prints to stdout itself cannot be mistaken for
 /// the result.
@@ -235,10 +235,10 @@ pub fn ranked_plugin_files(dirs: &[PathBuf], formats: &[PluginFormat]) -> BTreeM
 }
 
 /// How long a child may take: `quiet` without a progress line, `total` in all.
-#[derive(Debug, Clone, Copy)]
-struct Limits {
-    quiet: Duration,
-    total: Duration,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    pub quiet: Duration,
+    pub total: Duration,
 }
 
 /// What the child prints after [`RESULT_PREFIX`].
@@ -290,33 +290,13 @@ fn run_child_process(
     child: &ChildCommand,
     limits: Limits,
 ) -> Result<ChildResult, String> {
-    // A process tree of its own, so whatever it starts can be killed with it.
-    let (mut process, tree) = Tree::spawn(
-        Command::new(&child.program)
-            .args(&child.args)
-            .arg(file)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null()),
-    )
-    .map_err(|error| format!("cannot start the scan: {error}"))?;
-    let Some(stdout) = process.stdout.take() else {
-        tree.kill();
-        let _ = process.kill();
-        let _ = process.wait();
-        return Err("cannot start the scan: no output pipe".into());
-    };
-    let started = Instant::now();
+    let (mut process, tree, stdout) = start(file, child)?;
     // Read on a thread of its own, so a child that fills the pipe cannot block the wait below.
     // Never joined: a process that left the tree can hold the pipe open for ever, and the scan
     // does not wait for it.
     let (sender, heard) = mpsc::channel();
     thread::spawn(move || read_output(stdout, &sender));
-    let mut clock = Clock {
-        cap: started + limits.total,
-        quiet_until: started + limits.quiet,
-        limits,
-    };
+    let mut clock = Clock::start(limits);
     let mut kept = None;
     let status = loop {
         while let Ok(news) = heard.try_recv() {
@@ -360,29 +340,68 @@ fn run_child_process(
         .ok_or_else(|| "bad output".to_owned())
 }
 
+/// Starts a child on `file` in a process tree of its own, so whatever it starts can be killed
+/// with it, its stdout piped; `Err` carries the reason a failed file is recorded with.
+pub(crate) fn start(
+    file: &Path,
+    child: &ChildCommand,
+) -> Result<(Child, Tree, ChildStdout), String> {
+    let (mut process, tree) = Tree::spawn(
+        Command::new(&child.program)
+            .args(&child.args)
+            .arg(file)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null()),
+    )
+    .map_err(|error| format!("cannot start the scan: {error}"))?;
+    let Some(stdout) = process.stdout.take() else {
+        tree.kill();
+        let _ = process.kill();
+        let _ = process.wait();
+        return Err("cannot start the scan: no output pipe".into());
+    };
+    Ok((process, tree, stdout))
+}
+
 /// When a child is killed: `limits.quiet` after its last progress line (or its start), and
 /// `limits.total` after its start at the latest.
-struct Clock {
+pub(crate) struct Clock {
     cap: Instant,
     quiet_until: Instant,
     limits: Limits,
 }
 
 impl Clock {
-    fn deadline(&self) -> Instant {
+    /// The clock of a child started now.
+    pub(crate) fn start(limits: Limits) -> Self {
+        let now = Instant::now();
+        Self {
+            cap: now + limits.total,
+            quiet_until: now + limits.quiet,
+            limits,
+        }
+    }
+
+    pub(crate) fn deadline(&self) -> Instant {
         self.quiet_until.min(self.cap)
+    }
+
+    /// A sign of progress: the quiet time starts again.
+    pub(crate) fn restart_quiet(&mut self) {
+        self.quiet_until = Instant::now() + self.limits.quiet;
     }
 
     /// A progress line restarts the quiet time; the output's end is kept in `kept`.
     fn hear(&mut self, news: Heard, kept: &mut Option<Vec<u8>>) {
         match news {
-            Heard::Progress => self.quiet_until = Instant::now() + self.limits.quiet,
+            Heard::Progress => self.restart_quiet(),
             Heard::End(output) => *kept = Some(output),
         }
     }
 
     /// The reason a child killed at the deadline is recorded with: the limit it reached.
-    fn timed_out(&self) -> String {
+    pub(crate) fn timed_out(&self) -> String {
         let limit = if self.cap <= self.quiet_until {
             self.limits.total
         } else {
@@ -420,7 +439,7 @@ fn read_output(stdout: impl Read, heard: &mpsc::Sender<Heard>) {
 }
 
 /// A duration as the reason text writes it: "10 s", "0.2 s".
-fn seconds(duration: Duration) -> String {
+pub(crate) fn seconds(duration: Duration) -> String {
     let seconds = duration.as_secs_f64();
     if seconds.fract() == 0.0 {
         format!("{seconds:.0} s")

@@ -106,6 +106,12 @@ pub enum Hover {
     ScrollBar,
     /// A control of the piano roll's Quantize dialog.
     Quantize(QuantizePart),
+    /// A control of the piano roll's Chord window.
+    Chord(ChordPart),
+    /// A control of the piano roll's Arpeggiate window.
+    Arpeggiate(ArpPart),
+    /// A control of the piano roll's Strum window.
+    Strum(StrumPart),
 }
 
 impl Hover {
@@ -139,6 +145,76 @@ impl QuantizePart {
         QuantizePart::Swing,
         QuantizePart::Ends,
         QuantizePart::Apply,
+    ];
+}
+
+/// A control of the Chord window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChordPart {
+    /// In key or Shape.
+    Kind,
+    /// The stack's or the shape's list.
+    Chord,
+    Inversion,
+    Voicing,
+    Apply,
+}
+
+impl ChordPart {
+    /// Every control the window has, for the hint table's test.
+    #[cfg(test)]
+    pub const ALL: [ChordPart; 5] = [
+        ChordPart::Kind,
+        ChordPart::Chord,
+        ChordPart::Inversion,
+        ChordPart::Voicing,
+        ChordPart::Apply,
+    ];
+}
+
+/// A control of the Arpeggiate window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArpPart {
+    Pattern,
+    Rate,
+    Gate,
+    Octaves,
+    Reroll,
+    Apply,
+}
+
+impl ArpPart {
+    /// Every control the window has, for the hint table's test.
+    #[cfg(test)]
+    pub const ALL: [ArpPart; 6] = [
+        ArpPart::Pattern,
+        ArpPart::Rate,
+        ArpPart::Gate,
+        ArpPart::Octaves,
+        ArpPart::Reroll,
+        ArpPart::Apply,
+    ];
+}
+
+/// A control of the Strum window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StrumPart {
+    Direction,
+    Delay,
+    Curve,
+    KeepEnds,
+    Apply,
+}
+
+impl StrumPart {
+    /// Every control the window has, for the hint table's test.
+    #[cfg(test)]
+    pub const ALL: [StrumPart; 5] = [
+        StrumPart::Direction,
+        StrumPart::Delay,
+        StrumPart::Curve,
+        StrumPart::KeepEnds,
+        StrumPart::Apply,
     ];
 }
 
@@ -216,8 +292,8 @@ impl RecordRow {
     }
 }
 
-/// A row of the piano roll's notes menu (a right press on the grid, or the strip's Notes
-/// button).
+/// A row of the piano roll's notes menu (a right press on the grid, [`NoteRow::ALL`], or the
+/// strip's Notes button, [`NoteRow::ON_BUTTON`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoteRow {
     Cut,
@@ -226,6 +302,11 @@ pub enum NoteRow {
     Duplicate,
     Delete,
     Quantize,
+    Chord,
+    Arpeggiate,
+    Strum,
+    ScaleUp,
+    ScaleDown,
     Chop,
     Glue,
     Legato,
@@ -235,13 +316,36 @@ pub enum NoteRow {
 }
 
 impl NoteRow {
-    pub const ALL: [NoteRow; 12] = [
+    pub const ALL: [NoteRow; 17] = [
         NoteRow::Cut,
         NoteRow::Copy,
         NoteRow::Paste,
         NoteRow::Duplicate,
         NoteRow::Delete,
         NoteRow::Quantize,
+        NoteRow::Chord,
+        NoteRow::Arpeggiate,
+        NoteRow::Strum,
+        NoteRow::ScaleUp,
+        NoteRow::ScaleDown,
+        NoteRow::Chop,
+        NoteRow::Glue,
+        NoteRow::Legato,
+        NoteRow::Reverse,
+        NoteRow::Invert,
+        NoteRow::Humanize,
+    ];
+
+    /// The strip's Notes button's rows: ALL's from Quantize… on. Cut, Copy, Paste, Duplicate
+    /// and Delete are in the right press's menu and on their keys alone (since 0.1.9), so the
+    /// button's list holds the note helpers only.
+    pub const ON_BUTTON: [NoteRow; 12] = [
+        NoteRow::Quantize,
+        NoteRow::Chord,
+        NoteRow::Arpeggiate,
+        NoteRow::Strum,
+        NoteRow::ScaleUp,
+        NoteRow::ScaleDown,
         NoteRow::Chop,
         NoteRow::Glue,
         NoteRow::Legato,
@@ -259,6 +363,11 @@ impl NoteRow {
             NoteRow::Duplicate => "Duplicate",
             NoteRow::Delete => "Delete",
             NoteRow::Quantize => "Quantize\u{2026}",
+            NoteRow::Chord => "Chord\u{2026}",
+            NoteRow::Arpeggiate => "Arpeggiate\u{2026}",
+            NoteRow::Strum => "Strum\u{2026}",
+            NoteRow::ScaleUp => "Up a scale step",
+            NoteRow::ScaleDown => "Down a scale step",
             NoteRow::Chop => "Chop at snap",
             NoteRow::Glue => "Glue",
             NoteRow::Legato => "Legato",
@@ -277,6 +386,17 @@ impl NoteRow {
             NoteRow::Duplicate => "copies the notes after their end",
             NoteRow::Delete => "takes the selected notes out",
             NoteRow::Quantize => "moves the notes toward a grid, as far as you choose",
+            NoteRow::Chord => "makes each note the root of a chord, in the key or of a shape",
+            NoteRow::Arpeggiate => "plays each chord as a run of notes, up, down or at random",
+            NoteRow::Strum => "starts each chord's notes one after another, as a strum",
+            NoteRow::ScaleUp => {
+                "moves the notes up one step of the roll's Scale, else of the project's key \
+                 (greyed while neither is set)"
+            }
+            NoteRow::ScaleDown => {
+                "moves the notes down one step of the roll's Scale, else of the project's key \
+                 (greyed while neither is set)"
+            }
             NoteRow::Chop => "cuts the notes at every snap line",
             NoteRow::Glue => "joins touching notes of one key",
             NoteRow::Legato => "makes each note end where the next starts",
@@ -420,6 +540,8 @@ pub enum ChannelRow {
     PluginWindow,
     /// Plugin channels only: the parameter window.
     Parameters,
+    /// Plugin channels only: the parameter window on its Presets page.
+    Presets,
     /// Every kind: an insert of the channel's own, the first free one, and the mixer opened
     /// there.
     MixerInsert,
@@ -436,10 +558,11 @@ pub enum ChannelRow {
 }
 
 impl ChannelRow {
-    pub const ALL: [ChannelRow; 10] = [
+    pub const ALL: [ChannelRow; 11] = [
         ChannelRow::InstrumentWindow,
         ChannelRow::PluginWindow,
         ChannelRow::Parameters,
+        ChannelRow::Presets,
         ChannelRow::MixerInsert,
         ChannelRow::ChangeSample,
         ChannelRow::EditSample,
@@ -452,7 +575,9 @@ impl ChannelRow {
     /// Whether a channel of `kind`'s menu shows it.
     pub fn shown_for(self, kind: ChannelKind) -> bool {
         match self {
-            ChannelRow::PluginWindow | ChannelRow::Parameters => kind == ChannelKind::Plugin,
+            ChannelRow::PluginWindow | ChannelRow::Parameters | ChannelRow::Presets => {
+                kind == ChannelKind::Plugin
+            }
             ChannelRow::ChangeSample => kind == ChannelKind::Sampler,
             ChannelRow::EditSample => {
                 matches!(kind, ChannelKind::Sampler | ChannelKind::Audio)
@@ -1114,6 +1239,92 @@ fn parts(hover: &Hover, context: &Context) -> [Option<String>; 3] {
                 "moves the selected notes (all, with none selected); one undo step",
             ),
         },
+        Hover::Chord(part) => match part {
+            ChordPart::Kind => three(
+                "Type",
+                None,
+                "in the key: stacked on the roll's Scale, else the project's key; or a fixed shape",
+            ),
+            ChordPart::Chord => three(
+                "Chord",
+                None,
+                "which chord each note becomes the root of; the lowest note at a start is the root",
+            ),
+            ChordPart::Inversion => three(
+                "Inversion",
+                None,
+                "Root keeps the root lowest; each step after takes the lowest note an octave up",
+            ),
+            ChordPart::Voicing => three(
+                "Voicing",
+                None,
+                "close keeps the notes together; open takes the second and fourth up an octave",
+            ),
+            ChordPart::Apply => three(
+                "Apply",
+                None,
+                "makes the chords of the selected notes (all, with none selected); one undo step",
+            ),
+        },
+        Hover::Arpeggiate(part) => match part {
+            ArpPart::Pattern => three(
+                "Pattern",
+                None,
+                "the order each chord's notes play in; Chord plays them all on every step",
+            ),
+            ArpPart::Rate => three(
+                "Rate",
+                None,
+                "how far apart the steps are, as a note value; T is a triplet",
+            ),
+            ArpPart::Gate => three(
+                "Gate",
+                None,
+                "how much of each step a note sounds; the last step ends with the chord",
+            ),
+            ArpPart::Octaves => three(
+                "Octaves",
+                None,
+                "how many octaves up the run climbs; notes above the top key are left out",
+            ),
+            ArpPart::Reroll => three(
+                "Reroll",
+                None,
+                "draws another random order; the preview shows it before you apply",
+            ),
+            ArpPart::Apply => three(
+                "Apply",
+                None,
+                "plays the selected chords as runs (all, with none selected); one undo step",
+            ),
+        },
+        Hover::Strum(part) => match part {
+            StrumPart::Direction => three(
+                "Direction",
+                None,
+                "the order each chord's notes start in; Alternate turns it on every second chord",
+            ),
+            StrumPart::Delay => three(
+                "Delay",
+                None,
+                "how far apart the notes start, in ticks, and in milliseconds at the tempo",
+            ),
+            StrumPart::Curve => three(
+                "Curve",
+                None,
+                "above 0 the strum speeds up, below 0 it slows down; Reset makes it even",
+            ),
+            StrumPart::KeepEnds => three(
+                "Keep ends",
+                None,
+                "on, every note still ends where it did; off, each keeps its length",
+            ),
+            StrumPart::Apply => three(
+                "Apply",
+                None,
+                "strums the selected chords (all, with none selected); one undo step",
+            ),
+        },
     }
 }
 
@@ -1218,6 +1429,10 @@ fn menu_parts(row: MenuRow, keys: &Keys) -> [Option<String>; 3] {
             ChannelRow::Parameters => two(
                 "Parameters",
                 "the plugin's settings as a list of sliders in a window of their own; right-click one to automate it",
+            ),
+            ChannelRow::Presets => two(
+                "Presets",
+                "the plugin's own presets in a list: click one to load it; Ctrl+Z goes back",
             ),
             ChannelRow::MixerInsert => two(
                 "Mixer insert",
@@ -1379,7 +1594,7 @@ fn editor_parts(part: EditorPart, keys: &Keys) -> [Option<String>; 3] {
             ),
         ),
         EditorPart::ClearMarkers => two(
-            "Clear slice markers",
+            "Clear all",
             "removes every slice marker of the sound, placed by hand and found, in one step"
                 .to_owned(),
         ),
@@ -1402,7 +1617,7 @@ fn editor_parts(part: EditorPart, keys: &Keys) -> [Option<String>; 3] {
                 .to_owned(),
         ),
         EditorPart::ClearFoundHits => two(
-            "Clear found hits",
+            "Clear found",
             "removes the slice markers Find hits placed, your own kept, in one step".to_owned(),
         ),
         EditorPart::SliceToKeys { slices } if slices < 2 => two(
@@ -3232,6 +3447,15 @@ mod tests {
         }
         for part in QuantizePart::ALL {
             hinted(&Hover::Quantize(part), &context);
+        }
+        for part in ChordPart::ALL {
+            hinted(&Hover::Chord(part), &context);
+        }
+        for part in ArpPart::ALL {
+            hinted(&Hover::Arpeggiate(part), &context);
+        }
+        for part in StrumPart::ALL {
+            hinted(&Hover::Strum(part), &context);
         }
         for part in crate::ui::sample_editor::EditorPart::all() {
             hinted(&Hover::SampleEditor(part), &context);

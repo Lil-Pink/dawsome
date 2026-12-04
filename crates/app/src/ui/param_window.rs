@@ -53,7 +53,7 @@ pub const SLIDER_X: f32 = PADDING + NAME_WIDTH + GAP;
 /// beside it in the secondary text), the list starting under it.
 pub const HEADING_HEIGHT: f32 = 40.0;
 /// The list's scroller, as wide as the in-window panel's was.
-const SCROLLER: f32 = 6.0;
+pub(crate) const SCROLLER: f32 = 6.0;
 /// Rows built past the view at each end, so a fast wheel never shows an empty strip before the
 /// list catches up with it.
 const SPARE_ROWS: usize = 8;
@@ -74,9 +74,27 @@ pub fn latency_text(frames: u32, rate: u32) -> String {
     )
 }
 
+/// The window's two pages, its heading's switch between them. The page is the window's while it
+/// is open (a channel's or slot's menu row opens it on its own page), never the project's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Page {
+    #[default]
+    Parameters,
+    Presets,
+}
+
+/// The switch's two sides, as written.
+const PAGES: [(Page, &str); 2] = [(Page::Parameters, "Parameters"), (Page::Presets, "Presets")];
+
 /// What the window reports.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ParamMessage {
+    /// Its heading's switch: this page.
+    Page(Page),
+    /// The Presets page's filter box, as typed.
+    Filter(String),
+    /// The Presets page's list scrolled: its rows are this many pixels up.
+    PresetsScrolled(f32),
     /// A left press on the slider of row `index` (among the parameters shown).
     Pressed(usize),
     /// A right press on row `index`: the automation menu of its parameter.
@@ -317,6 +335,9 @@ pub struct View<'a> {
     pub size: Size,
     /// The foot line.
     pub hint: String,
+    pub page: Page,
+    /// The Presets page, while it is the one shown.
+    pub presets: Option<crate::ui::presets::PresetView<'a>>,
 }
 
 /// The window's content, filling its window: the place and the plugin over the list, which
@@ -327,16 +348,42 @@ pub fn view(shown: View<'_>) -> Element<'_, Message> {
         menu,
         size,
         hint,
+        page,
+        presets,
     } = shown;
-    // On one line, cut by the window's edge in a window too narrow for both.
+    // On one line with the page switch at its right, the place and the plugin cut with an
+    // ellipsis to the room the switch leaves (the place to half of it at most).
+    let switch = row(PAGES.map(|(side, words)| {
+        button(text(words).size(size::LABEL).wrapping(text::Wrapping::None))
+            .padding([2, 8])
+            .style(style::switch_side(
+                side == page,
+                iced::border::Radius::default(),
+            ))
+            .on_press(Message::Params(ParamMessage::Page(side)))
+            .into()
+    }));
+    let switch_width = PAGES
+        .iter()
+        .map(|(_, words)| text_fit::text_width(words, size::LABEL) + 16.0)
+        .sum::<f32>();
+    // Three gaps of 10 px: place, plugin, the spring, the switch.
+    let room = (size.width - 2.0 * PADDING - switch_width - 3.0 * 10.0).max(0.0);
+    let fitted = |words: &str, width: f32, at: f32| {
+        text_fit::fit_width(words, width, at)
+            .map(std::borrow::Cow::into_owned)
+            .unwrap_or_default()
+    };
+    let place = fitted(&panel.place, room / 2.0, size::TITLE);
+    let about_room = room - text_fit::text_width(&place, size::TITLE);
     let heading = row![
-        text(panel.place.clone())
-            .size(size::TITLE)
-            .wrapping(text::Wrapping::None),
-        text(panel.about.clone())
+        text(place).size(size::TITLE).wrapping(text::Wrapping::None),
+        text(fitted(&panel.about, about_room, size::LABEL))
             .size(size::LABEL)
             .color(style::palette().text_secondary)
             .wrapping(text::Wrapping::None),
+        space().width(Fill),
+        switch,
     ]
     .spacing(10)
     .align_y(Center);
@@ -346,7 +393,9 @@ pub fn view(shown: View<'_>) -> Element<'_, Message> {
         .height(HEADING_HEIGHT)
         .align_y(Center)
         .clip(true);
-    let body: Element<'_, Message> = if panel.params.is_empty() {
+    let body: Element<'_, Message> = if let Some(presets) = presets {
+        crate::ui::presets::body(presets, size)
+    } else if panel.params.is_empty() {
         container(
             text("This plugin shows no parameters.")
                 .size(size::LABEL)
@@ -385,7 +434,12 @@ pub fn view(shown: View<'_>) -> Element<'_, Message> {
     .height(HINT_HEIGHT)
     .align_y(Center)
     .style(style::window);
-    container(column![heading, body, footer(panel), foot_line])
+    let footer = match page {
+        // The Presets page ends in a footer of its own.
+        Page::Presets => None,
+        Page::Parameters => Some(footer(panel)),
+    };
+    container(column![heading, body].extend(footer).push(foot_line))
         .width(Fill)
         .height(Fill)
         .style(style::panel)
@@ -422,7 +476,7 @@ fn item_view<'a>(panel: &'a ParamPanel, item: &Item) -> Element<'a, Message> {
 
 /// A group's title over its rows, as the instrument window titles its MIDI OUT group: the
 /// group's name small, in capitals and dim, an accent rule after it.
-fn group_title(group: &str) -> Element<'static, Message> {
+pub(crate) fn group_title(group: &str) -> Element<'static, Message> {
     let words = text(group.to_uppercase())
         .size(size::DENSE)
         .color(style::palette().text_secondary)

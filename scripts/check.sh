@@ -217,6 +217,16 @@ check_generator tests/fixtures/gen_p44_expected.py
 # each FLAC's values, the untrimmed Vorbis and MP3 lengths read from the files' own structure,
 # the lossy tolerance and the projects that play each file and its source.
 check_generator tests/fixtures/gen_p45_expected.py
+# The piano roll's Chord helper: each case's project before, selection, scale and form, the
+# document after and the inverse edit, the roots left outside the key, the table of every stack
+# on every degree of every scale the roll offers, a 4-note chord's inversions, the folds past
+# 127 and the cap of 20,000 notes, worked out from interval tables written in the generator.
+check_generator tests/fixtures/gen_p46_expected.py
+# The plugin preset index: the test provider's preset files and the preset child's exact lines
+# for them, the index file's bytes, its name and walk fingerprint (FNV-1a 64), the lists
+# `dawsome presets` prints (sorted by lowercase, never by case folding), the cap of 20,000, a
+# provider that hangs, the shell children's limits and Surge XT's factory patches per folder.
+check_generator tests/fixtures/gen_p47_expected.py
 # The piano roll's player: the sounds, projects and their references (every other channel muted)
 # a channel's render alone must equal byte for byte, the frames worked out by hand, and the
 # lengths of a pass played once and of two passes looped.

@@ -160,6 +160,12 @@ pub struct Host {
     /// data folder's sets (the shot scripts give it a folder of their own) and, with nobody at
     /// the window, never writes there.
     pub synth_presets: Option<PathBuf>,
+    /// Where plugin preset indexes are kept and the child that makes them; `None` lists no
+    /// plugin presets.
+    pub presets: Option<crate::app::PresetSetup>,
+    /// The folders VST3 preset files are listed from (`--vst3-preset-path`, else the system's
+    /// standard ones); none lists none.
+    pub vst3_presets: Vec<PathBuf>,
     /// The data folder's instrument sets, which the Library lists (it only reads there); `None`
     /// lists none.
     pub instruments: Option<PathBuf>,
@@ -248,6 +254,8 @@ impl Host {
             demo_dir: (!scripted).then(project_file::demo_dir).flatten(),
             starter_kit: (!scripted).then(project_file::starter_kit_dir).flatten(),
             synth_presets: project_file::synth_presets_dir(),
+            presets: None,
+            vst3_presets: Vec::new(),
             instruments: project_file::instruments_dir(),
             installed_instruments: dawsome_media::paths::installed_instruments(),
             settings_file: settings::settings_file(),
@@ -303,6 +311,8 @@ impl Host {
             demo_dir: None,
             starter_kit: None,
             synth_presets: None,
+            presets: None,
+            vst3_presets: Vec::new(),
             instruments: None,
             installed_instruments: None,
             settings_file: None,

@@ -20,7 +20,7 @@ test = false
 
 [dependencies]
 clack-plugin = "=0.2.0"
-clack-extensions = { version = "=0.2.0", features = ["clack-plugin", "audio-ports", "gui", "note-ports", "params", "state", "timer"] }
+clack-extensions = { version = "=0.2.0", features = ["clack-plugin", "audio-ports", "gui", "note-ports", "params", "preset-discovery", "state", "timer"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The GUI file's interface is an X11 window of its own, a child of the host's, on a connection of

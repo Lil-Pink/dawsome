@@ -723,3 +723,239 @@ fn an_export_enters_the_module_the_window_holds_and_leaves_it_held() {
     let host = host_of(&app.session, SINE).expect("its host");
     assert_eq!(host.value(SINE, 0), Some(0.5), "the window's sine is there");
 }
+
+mod presets {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+    use crate::app::presets::{PluginPresetList, PluginPresetMessage};
+
+    fn answers() -> Value {
+        let text = std::fs::read_to_string(Path::new(FIXTURES).join("p47_expected.json"))
+            .expect("gen_p47_expected.py --write");
+        serde_json::from_str::<Value>(&text).expect("JSON")["vst3"].clone()
+    }
+
+    fn owner(text: &str) -> ProcessorOwner {
+        match text {
+            "effect:1" => SLOT,
+            "channel:1" => SINE,
+            _ => panic!("{text}"),
+        }
+    }
+
+    fn state(app: &App, owner: ProcessorOwner) -> Option<String> {
+        app.plugin_reference(owner).expect("a plugin").state.clone()
+    }
+
+    /// An app on `project` listing VST3 presets from `roots` (gen_p47's folders below the
+    /// fixtures), `owner`'s list opened and done.
+    fn listed(project: &str, roots: &[&str], owner: ProcessorOwner) -> (App, Player) {
+        let (mut app, player) = app_on(project, vst3_catalogue());
+        app.host.vst3_presets = roots
+            .iter()
+            .map(|root| Path::new(FIXTURES).join(root))
+            .collect();
+        let _ = app.update(Message::PluginPreset(PluginPresetMessage::Open(owner)));
+        let until = Instant::now() + Duration::from_secs(10);
+        while !matches!(app.preset_list(owner), PluginPresetList::Ready { .. }) {
+            assert!(Instant::now() < until, "the list never came");
+            std::thread::sleep(Duration::from_millis(5));
+            app.poll_presets();
+        }
+        (app, player)
+    }
+
+    fn roots() -> Vec<String> {
+        texts(&answers()["roots"])
+    }
+
+    /// The row of `category`/`name` in `owner`'s list.
+    fn row(app: &App, owner: ProcessorOwner, category: &str, name: &str) -> usize {
+        let PluginPresetList::Ready { index, plugin } = app.preset_list(owner) else {
+            panic!("no list");
+        };
+        dawsome_host_common::presets::rows(index, &plugin)
+            .iter()
+            .position(|p| p.category == category && p.name == name)
+            .unwrap_or_else(|| panic!("no {category}/{name}"))
+    }
+
+    // P4, L7-L9 and more (gen_p47's vst3 loads): each load is one undo step holding the file's
+    // states (Info's chunk left out, a lower-case class id taken as the plugin's), a refused
+    // file (cut after its header, a chunk past its end) is no step and says why in plain words;
+    // undo takes each load back, to no state at all; the mark shows while the document holds
+    // what its load gave.
+    #[test]
+    fn a_vst3_preset_file_loads_as_one_undo_step_and_a_broken_one_changes_nothing() {
+        let _turn = turn();
+        let roots = roots();
+        let roots: Vec<&str> = roots.iter().map(String::as_str).collect();
+        for (name, case) in answers()["loads"].as_object().expect("loads") {
+            let Some(steps) = case["steps"].as_array() else {
+                continue;
+            };
+            let owner = owner(case["slot"].as_str().expect("slot"));
+            let (mut app, _player) =
+                listed(case["project"].as_str().expect("project"), &roots, owner);
+            assert_eq!(state(&app, owner), None, "{name}: before");
+            let mut states = vec![None];
+            for (step, after) in steps.iter().zip(case["after"].as_array().expect("after")) {
+                let [category, preset] = [&step[0], &step[1]].map(|v| v.as_str().expect("text"));
+                let row = row(&app, owner, category, preset);
+                let _ = app.update(Message::PluginPreset(PluginPresetMessage::Load {
+                    owner,
+                    row,
+                }));
+                assert_eq!(
+                    state(&app, owner).as_deref(),
+                    after.as_str(),
+                    "{name}: {preset}"
+                );
+                if after.is_string() {
+                    states.push(after.as_str().map(str::to_owned));
+                    assert_eq!(
+                        app.preset_mark(owner).map(|at| at.path.is_some()),
+                        Some(true)
+                    );
+                }
+            }
+            let undo = states.len() - 1;
+            assert_eq!(
+                app.session.history().undo_len(),
+                undo,
+                "{name}: one step per load"
+            );
+            match case["notice"].as_str() {
+                Some(notice) => assert_eq!(app.notice.as_deref(), Some(notice), "{name}"),
+                None => assert_eq!(app.notice, None, "{name}"),
+            }
+            for want in states.iter().rev().skip(1) {
+                let _ = app.update(Message::Undo);
+                assert_eq!(&state(&app, owner), want, "{name}: undo");
+            }
+            assert_eq!(
+                app.preset_mark(owner),
+                None,
+                "{name}: the mark goes with its load"
+            );
+        }
+    }
+
+    // A whole file of the gain's class that the plugin refuses (gen_p47's plugin_refused: a
+    // component chunk of "XXXX" and a gain) leaves nothing: clicked after Half, the document,
+    // its history and its saved state stay as Half left them, the mark stays on Half, the plugin
+    // is given Half's state back, and the notice says the plugin refused it.
+    #[test]
+    fn a_file_the_plugin_refuses_leaves_the_document_as_it_was() {
+        let _turn = turn();
+        let answers = answers();
+        let case = &answers["plugin_refused"];
+        let roots = ["p47/vst3", case["root"].as_str().expect("root")];
+        let (mut app, _player) = listed("p47_vst3_gain.json", &roots, SLOT);
+        let load = |app: &mut App, name: &str| {
+            let row = row(app, SLOT, "", name);
+            let _ = app.update(Message::PluginPreset(PluginPresetMessage::Load {
+                owner: SLOT,
+                row,
+            }));
+        };
+        load(&mut app, "Half");
+        let half = case["before"].as_str().map(str::to_owned);
+        assert_eq!(state(&app, SLOT), half);
+        let saved = app.session.state();
+        let capture = |app: &App| {
+            host_of(&app.session, SLOT)
+                .expect("its host")
+                .capture_state(SLOT)
+                .expect("its state")
+                .state
+        };
+        let live = capture(&app);
+        load(&mut app, case["name"].as_str().expect("name"));
+        assert_eq!(state(&app, SLOT), half, "the document as before");
+        assert_eq!(app.session.history().undo_len(), 1, "no step");
+        assert_eq!(app.session.history().redo_len(), 0, "no redo");
+        assert_eq!(app.session.state(), saved, "not made unsaved by it");
+        let mark = app.preset_mark(SLOT).and_then(|at| at.path.clone());
+        assert!(
+            mark.as_deref()
+                .is_some_and(|path| path.ends_with("Half.vstpreset")),
+            "{mark:?}"
+        );
+        assert_eq!(app.notice.as_deref(), case["notice"].as_str());
+        assert_eq!(capture(&app), live, "the plugin given Half's state back");
+        let _ = app.update(Message::PluginTick);
+        assert_eq!(state(&app, SLOT), half, "nothing comes later");
+        assert_eq!(app.notice.as_deref(), case["notice"].as_str());
+        let _ = app.update(Message::Undo);
+        assert_eq!(state(&app, SLOT), None, "one Ctrl+Z takes back Half");
+    }
+
+    // L7 played: Half loaded on the slot reaches the plugin (the host's sync_state, as an undo
+    // does), so the VST3 sine plays through the gain halved, as the door renders it; Down then
+    // loads the next row, Info.
+    #[test]
+    fn a_vst3_preset_file_loaded_plays_and_down_loads_the_next() {
+        let _turn = turn();
+        let answers = answers();
+        let roots = roots();
+        let roots: Vec<&str> = roots.iter().map(String::as_str).collect();
+        let (mut app, mut player) = listed("p47_vst3_gain.json", &roots, SLOT);
+        let row = row(&app, SLOT, "", "Half");
+        let _ = app.update(Message::PluginPreset(PluginPresetMessage::Load {
+            owner: SLOT,
+            row,
+        }));
+        assert_eq!(app.notice, None);
+        let door = &answers["loads"]["door_effect"];
+        let _ = app.update(Message::Play);
+        let frames = play(
+            &mut player,
+            door["frames"].as_u64().expect("frames") as usize,
+            512,
+        );
+        for (frame, value) in door["probes"].as_object().expect("probes") {
+            let want = value.as_f64().expect("value") as f32;
+            assert_eq!(
+                frames[frame.parse::<usize>().expect("frame")],
+                [want, want],
+                "{frame}"
+            );
+        }
+        let _ = app.update(Message::Stop);
+        let _ = app.update(Message::PluginPreset(PluginPresetMessage::Step {
+            owner: SLOT,
+            by: 1,
+        }));
+        let info = &answers["files"]["p47/vst3/Dawsome/Dawsome Test Gain/Info.vstpreset"]["state"];
+        assert_eq!(state(&app, SLOT).as_deref(), info.as_str());
+        assert_eq!(app.session.history().undo_len(), 2);
+    }
+
+    // The page's dumps as gen_p47 writes them: the gain's list with Half loaded and marked, the
+    // filter "loud" (its count of what it keeps), and the sine with no presets in the second
+    // folder alone, saying where to put them.
+    #[test]
+    fn the_vst3_presets_page_lists_marks_filters_and_says_where_presets_go() {
+        let _turn = turn();
+        let answers = answers();
+        let page = &answers["page"];
+        let roots = roots();
+        let roots: Vec<&str> = roots.iter().map(String::as_str).collect();
+        let (mut app, _player) = listed("p47_vst3_gain.json", &roots, SLOT);
+        let row = row(&app, SLOT, "", "Half");
+        let _ = app.update(Message::PluginPreset(PluginPresetMessage::Load {
+            owner: SLOT,
+            row,
+        }));
+        assert_eq!(app.presets_dump(SLOT), text(&page["dump_half"]));
+        let (mut app, _player) = listed("p47_vst3_gain.json", &roots, SLOT);
+        app.params.presets.filter = "loud".to_owned();
+        assert_eq!(app.presets_dump(SLOT), text(&page["dump_loud"]));
+        let (app, _player) = listed("p47_vst3_sine.json", &roots[1..], SINE);
+        let root = Path::new(FIXTURES).join(roots[1]);
+        let want = text(&page["dump_none"]).replace("$ROOT", root.to_str().expect("UTF-8"));
+        assert_eq!(app.presets_dump(SINE), want);
+    }
+}

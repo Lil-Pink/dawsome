@@ -9,15 +9,24 @@
 //! the selection), and a drag on a selected note moves them all. A click on empty grid that
 //! does not move draws a note there when it is let go of; a double-click on a note deletes it.
 
+use std::cell::RefCell;
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::hash::{Hash, Hasher};
 use std::slice;
+use std::sync::Arc;
 
 use dawsome_engine::edit::Edit;
+use dawsome_engine::notes::{
+    self, ArpPattern, ArpRate, Arpeggio, Chord, ChordKind, KeyScale, Refused, Shape, Stack, Strum,
+    StrumDirection, HELPER_CAP,
+};
+use dawsome_engine::project::KeySignature;
 use dawsome_engine::project::{
     self as model, ChannelId, ClipId, Note, PatternId, Project, MAX_KEY,
 };
-use dawsome_engine::time::{Ticks, STRAIGHT_SWING};
+use dawsome_engine::time::{Ticks, TimeSignature, STRAIGHT_SWING};
 use iced::keyboard::Modifiers;
 use iced::{mouse, Point, Size};
 
@@ -36,9 +45,6 @@ const ROWS_ABOVE_NOTES: i32 = 5;
 const EMPTY_TOP_KEY: i32 = 71;
 /// How far a press on empty grid may move before it is a box rather than a click that draws.
 pub const DRAG_SLOP: f32 = 4.0;
-/// The notes' menu opened from the strip's button hangs this far left of the grid's right
-/// edge: its width and the strip's margin.
-pub const MENU_FROM_RIGHT: f32 = 176.0;
 
 /// A piano roll edit asked for by a key or the notes' menu. The keys' edits act on the
 /// selection; the operations from Chop on act on the selection, or on every note of the
@@ -61,6 +67,8 @@ pub enum NoteEdit {
     Reverse,
     Invert,
     Humanize,
+    /// One step of the roll's Scale (else the project's key) up (true) or down.
+    ScaleStep(bool),
 }
 
 /// The grid the Quantize dialog moves notes to: the roll's snap, a bar of the time signature,
@@ -184,14 +192,371 @@ impl fmt::Display for QuantizeMerges {
     }
 }
 
-/// The notes the Quantize dialog acts on, as they were when it opened, and where. Each preview
-/// and the Apply are worked from these, never from an earlier preview: a coarse grid that
-/// merges notes, then a fine one, brings every note back.
+/// The notes the open helper window (Quantize, Chord…) acts on, as they were when it opened,
+/// and where. Each preview and the Apply are worked from these, never from an earlier preview: a
+/// coarse grid that merges notes, then a fine one, brings every note back. One window holds
+/// them at a time. `inside`: taken with nothing selected, only notes starting inside the
+/// pattern, a rule each preview applies again (the pattern may be shortened under the window).
 #[derive(Debug, Clone)]
-struct QuantizeOriginals {
+struct HeldNotes {
     pattern: PatternId,
     channel: ChannelId,
     notes: Vec<Note>,
+    inside: bool,
+}
+
+/// The helper windows beside Quantize's (whose form the app keeps as it did before them): at
+/// most one of them and Quantize's is open, and opening one closes the other unapplied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HelperForm {
+    Chord(ChordForm),
+    Arpeggiate(Arpeggio),
+    Strum(Strum),
+}
+
+/// What the Chord window chooses: in the key or a shape, the stack and the shape (each kept
+/// while the other list shows), the inversion and whether the voicing is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChordForm {
+    pub in_key: bool,
+    pub stack: Stack,
+    pub shape: Shape,
+    pub inversion: u8,
+    pub open: bool,
+}
+
+impl Default for ChordForm {
+    /// In the key, a triad, the root at the bottom, close.
+    fn default() -> Self {
+        Self {
+            in_key: true,
+            stack: Stack::Triad,
+            shape: Shape::Major,
+            inversion: 0,
+            open: false,
+        }
+    }
+}
+
+impl ChordForm {
+    /// The chord it makes: stacked in the key while there is one to stack in (`keyed`), else
+    /// its shape; the inversion held to the chord's notes less 1.
+    pub fn chord(self, keyed: bool) -> Chord {
+        let kind = if self.in_key && keyed {
+            ChordKind::InKey(self.stack)
+        } else {
+            ChordKind::Shape(self.shape)
+        };
+        let most = u8::try_from(kind.notes().saturating_sub(1)).unwrap_or(u8::MAX);
+        Chord {
+            kind,
+            inversion: self.inversion.min(most),
+            open: self.open,
+        }
+    }
+}
+
+/// What the Chord window's controls ask for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChordMessage {
+    /// The notes menu's Chord… row: the window opens with the last choice applied.
+    Open,
+    /// In the key (true) or a shape.
+    InKey(bool),
+    Stack(Stack),
+    Shape(Shape),
+    Inversion(u8),
+    /// Open voicing (true) or close.
+    Voicing(bool),
+    Apply,
+    Close,
+}
+
+/// The Chord window's line under its controls: how many chords its preview makes, how many
+/// roots outside the key it leaves, how many starts it leaves because a chord note would land
+/// on a note past the pattern's end (only a selected root there meets one), or the notes the
+/// cap refuses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChordLine {
+    pub chords: usize,
+    pub left: usize,
+    pub blocked: usize,
+    pub refused: Option<usize>,
+}
+
+impl ChordLine {
+    /// Whether it says something the user may not want: notes left, or the cap.
+    pub fn warns(&self) -> bool {
+        self.refused.is_some() || self.left > 0 || self.blocked > 0
+    }
+}
+
+impl fmt::Display for ChordLine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            chords,
+            left,
+            blocked,
+            refused,
+        } = *self;
+        if let Some(notes) = refused {
+            return write!(
+                f,
+                "{notes} notes would go in: one Apply puts in at most {HELPER_CAP}."
+            );
+        }
+        match (chords, left + blocked) {
+            (0, 0) => f.write_str("No notes to make chords of."),
+            (0, _) => Ok(()),
+            (1, _) => f.write_str("1 chord."),
+            (n, _) => write!(f, "{n} chords."),
+        }?;
+        let gap = if chords > 0 { " " } else { "" };
+        match left {
+            0 => Ok(()),
+            1 => write!(f, "{gap}1 note outside the key left as it is."),
+            n => write!(f, "{gap}{n} notes outside the key left as they are."),
+        }?;
+        let gap = if chords + left > 0 { " " } else { "" };
+        match blocked {
+            0 => Ok(()),
+            1 => write!(
+                f,
+                "{gap}1 chord left as it is: it would land on a note past the pattern's end."
+            ),
+            n => write!(
+                f,
+                "{gap}{n} chords left as they are: each would land on a note past the pattern's end."
+            ),
+        }
+    }
+}
+
+/// What the Arpeggiate window's controls ask for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArpMessage {
+    /// The notes menu's Arpeggiate… row: the window opens with the last choice applied.
+    Open,
+    Pattern(ArpPattern),
+    Rate(ArpRate),
+    /// The gate in percent, held to the engine's range.
+    Gate(u8),
+    Octaves(u8),
+    /// Random draws its order from the next seed.
+    Reroll,
+    Apply,
+    Close,
+}
+
+/// The Arpeggiate window's line under its controls: how many chords its preview plays, how many
+/// notes it leaves (lone notes and step hits), or the notes the cap refuses; and how many of
+/// its chords are too short for the rate (fewer steps than keys), said on a line of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ArpLine {
+    pub chords: usize,
+    pub left: usize,
+    pub short: usize,
+    pub refused: Option<usize>,
+}
+
+impl ArpLine {
+    /// Whether it says something the user may not want: nothing to play, or the cap.
+    pub fn warns(&self) -> bool {
+        self.refused.is_some() || self.chords == 0
+    }
+
+    /// The line under it when a chord is too short for the rate to play each of its keys once:
+    /// "1 chord too short for this rate"; none when none is. Why: a run lasts only as long as
+    /// its chord is held, so a short chord plays one or two steps with nothing else saying so.
+    pub fn short_words(&self) -> Option<String> {
+        match self.short {
+            0 => None,
+            1 => Some("1 chord too short for this rate".to_owned()),
+            n => Some(format!("{n} chords too short for this rate")),
+        }
+    }
+}
+
+impl fmt::Display for ArpLine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // `short` has a line of its own, `short_words`.
+        let Self {
+            chords,
+            left,
+            short: _,
+            refused,
+        } = *self;
+        if let Some(notes) = refused {
+            return write!(
+                f,
+                "{notes} notes would go in: one Apply puts in at most {HELPER_CAP}."
+            );
+        }
+        match chords {
+            0 => f.write_str("No chords: 2 or more notes starting together make one"),
+            1 => f.write_str("1 chord"),
+            n => write!(f, "{n} chords"),
+        }?;
+        match left {
+            0 => Ok(()),
+            1 => f.write_str(" \u{b7} 1 note left as it is"),
+            n => write!(f, " \u{b7} {n} notes left as they are"),
+        }
+    }
+}
+
+/// What the Strum window's controls ask for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StrumMessage {
+    /// The notes menu's Strum… row: the window opens with the last choice applied.
+    Open,
+    Direction(StrumDirection),
+    /// The delay in ticks, held to the engine's range.
+    Delay(u8),
+    /// The curve, held to the engine's range; its Reset sends 0.
+    Curve(i8),
+    KeepEnds(bool),
+    Apply,
+    Close,
+}
+
+/// `delay` ticks in milliseconds at `tempo` and `ppq`, rounded half up: `(2·d·60,000,000 +
+/// t·q) div (2·t·q)` with `t` the tempo in milli-BPM and `q` the PPQ (4 ticks at 120 BPM and 96
+/// PPQ are 20.83 ms: 21). The song's tempo alone; a tempo change along the song is not read.
+pub fn delay_ms(delay: u8, tempo: dawsome_engine::time::MilliBpm, ppq: u16) -> u64 {
+    let per = u64::from(tempo.0) * u64::from(ppq);
+    if per == 0 {
+        return 0;
+    }
+    (2 * u64::from(delay) * 60_000_000 + per) / (2 * per)
+}
+
+/// The Strum window's line: how many chords its preview strums (in Arpeggiate's words, whose
+/// chords are found the same way), how many notes it leaves where they were (lone notes, step
+/// hits, a note whose move would land on a note past the pattern's end) and how many merge onto
+/// another on one tick and key, those two only when not 0; or the notes the cap refuses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StrumLine {
+    pub chords: usize,
+    pub left: usize,
+    pub merged: usize,
+    pub refused: Option<usize>,
+}
+
+impl StrumLine {
+    /// Whether it says something the user may not want: nothing to strum, or the cap.
+    pub fn warns(&self) -> bool {
+        self.refused.is_some() || self.chords == 0
+    }
+}
+
+impl fmt::Display for StrumLine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let chords = ArpLine {
+            chords: self.chords,
+            left: 0,
+            short: 0,
+            refused: self.refused,
+        };
+        write!(f, "{chords}")?;
+        if self.refused.is_some() {
+            return Ok(());
+        }
+        match left_and_merged(self.left, self.merged) {
+            Some(counts) => write!(f, " \u{b7} {counts}"),
+            None => Ok(()),
+        }
+    }
+}
+
+/// What Strum and the scale step say of the notes they did not move: "2 notes left where they
+/// were \u{b7} 1 merged onto another", each part only when not 0; none when both are.
+pub fn left_and_merged(left: usize, merged: usize) -> Option<String> {
+    let left = match left {
+        0 => None,
+        1 => Some("1 note left where it was".to_owned()),
+        n => Some(format!("{n} notes left where they were")),
+    };
+    let merged = match merged {
+        0 => None,
+        1 => Some("1 merged onto another".to_owned()),
+        n => Some(format!("{n} merged onto others")),
+    };
+    match (left, merged) {
+        (Some(left), Some(merged)) => Some(format!("{left} \u{b7} {merged}")),
+        (one, other) => one.or(other),
+    }
+}
+
+/// What a scale step did besides its edit: the notes it left where they were and merged (the
+/// notice says them), and the edit, none when nothing moved.
+#[derive(Debug, Clone)]
+pub struct Stepped {
+    pub commit: Option<Commit>,
+    pub left: usize,
+    pub merged: usize,
+}
+
+/// What a helper's preview is worked out by besides the notes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum PreviewForm {
+    Quantize(Quantize),
+    Chord(Chord, Option<KeyScale>),
+    Arpeggiate(Arpeggio),
+    Strum(Strum),
+}
+
+/// What a preview was worked out from: its form (Chord's scale and root in it, the project's key
+/// when the roll has no Scale; Arpeggiate's seed in its form), where, whether anything was
+/// selected, and the pattern as it was (its length, signature and the PPQ, which make its end;
+/// its swing, which Strum reads; a fingerprint of its notes). A preview kept is drawn again, and
+/// applied, only while all of these are the same. Why each: a swing or length changed under the
+/// open window (an Undo, the main window's controls with the roll popped out) must not leave an
+/// Apply of the old preview.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct PreviewKey {
+    form: PreviewForm,
+    pattern: PatternId,
+    channel: ChannelId,
+    selected: bool,
+    length_bars: u32,
+    signature: TimeSignature,
+    ppq: u16,
+    swing_tenths: u16,
+    notes: u64,
+}
+
+/// A helper's preview: the change, the selection it leaves, how many notes it acts on, how many
+/// chords it makes and roots it leaves, Arpeggiate's chords too short for its rate, and the
+/// notes it would put in when the cap refuses it.
+#[derive(Debug, Clone, Default)]
+pub struct Previewed {
+    pub change: Change,
+    pub selection: BTreeSet<NoteKey>,
+    pub of: usize,
+    pub chords: usize,
+    pub left: usize,
+    pub merged: usize,
+    pub blocked: usize,
+    pub short: usize,
+    pub refused: Option<usize>,
+}
+
+/// A fingerprint of `notes`, every field of each.
+fn fingerprint(notes: &[Note]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    for note in notes {
+        let velocity = note.velocity.to_bits();
+        (
+            note.start.0,
+            note.channel.0,
+            note.key,
+            note.length.0,
+            velocity,
+        )
+            .hash(&mut hasher);
+    }
+    hasher.finish()
 }
 
 /// What the piano roll's canvases report. Points are in the reporting canvas's coordinates
@@ -298,8 +663,12 @@ pub struct Roll {
     paste_at: BTreeMap<dawsome_engine::project::PatternId, Ticks>,
     /// The note the last click drew, so the second press of a double-click leaves it.
     just_drawn: Option<NoteKey>,
-    /// The notes' menu, open where the right press was (grid coordinates).
+    /// The notes' menu, open where the right press was (grid coordinates), or under the strip's
+    /// Notes button while `menu_on_button`.
     pub menu: Option<Point>,
+    /// Whether the open notes' menu was opened by the strip's Notes button: it then hangs under
+    /// that button, as the strip's choosers' lists hang under theirs, not at `menu`.
+    pub menu_on_button: bool,
     /// The key [`Roll::reveal`] put in view, until the grid is next laid out: a roll opened by
     /// the reveal knows its height only then, and keeps the key in view at it.
     revealed: Option<u8>,
@@ -308,8 +677,17 @@ pub struct Roll {
     humanized: u64,
     /// The Quantize dialog's choice, kept for its next opening.
     pub quantize: QuantizeForm,
-    /// What the Quantize dialog acts on, while it is open.
-    quantize_originals: Option<QuantizeOriginals>,
+    /// What the open helper window (Quantize, Chord…) acts on.
+    held: Option<HeldNotes>,
+    /// The Chord window's choice, kept for its next opening.
+    pub chord: ChordForm,
+    /// The Arpeggiate window's choice (Random's seed with it), kept for its next opening.
+    pub arpeggio: Arpeggio,
+    /// The Strum window's choice, kept for its next opening.
+    pub strum: Strum,
+    /// The last helper preview worked out, by what it was worked from: the views draw it again
+    /// without working it out anew (a 2,000-note selection, chorded, is 8,000 notes).
+    preview: RefCell<Option<(PreviewKey, Arc<Previewed>)>>,
     /// The scale the grid shades the keys outside of; none by default.
     pub scale: Scale,
     /// Whether the grid keeps rows only for the keys holding notes and, with a scale, those in
@@ -348,10 +726,15 @@ impl Roll {
             paste_at: BTreeMap::new(),
             just_drawn: None,
             menu: None,
+            menu_on_button: false,
             revealed: None,
             humanized: 0,
             quantize: QuantizeForm::default(),
-            quantize_originals: None,
+            held: None,
+            chord: ChordForm::default(),
+            arpeggio: Arpeggio::default(),
+            strum: Strum::default(),
+            preview: RefCell::new(None),
             scale: Scale::default(),
             fold: false,
             clip: None,
@@ -727,14 +1110,12 @@ impl Roll {
                 None
             }
             RollMessage::MenuButton => {
+                // Drawn under the button itself (the strip places it); the point is unused.
                 self.menu = match self.menu {
                     Some(_) => None,
-                    // Under the strip's right end, where the button is.
-                    None => Some(Point::new(
-                        (self.grid_size.width - MENU_FROM_RIGHT).max(0.0),
-                        0.0,
-                    )),
+                    None => Some(Point::ORIGIN),
                 };
+                self.menu_on_button = self.menu.is_some();
                 None
             }
         }
@@ -860,40 +1241,148 @@ impl Roll {
         })
     }
 
-    /// The Quantize dialog opens on `target`: the notes it acts on (the selection, or every
-    /// note of the channel) are held as they are now. Without a target it holds none.
-    pub fn hold_quantize_originals(&mut self, target: Option<&Target>) {
-        self.quantize_originals = target.map(|target| QuantizeOriginals {
-            pattern: target.pattern,
-            channel: target.channel,
-            notes: self.acted_on(target),
+    /// A helper window (Quantize, Chord…) opens on `target`: the notes it acts on (the
+    /// selection, or every note of the channel) are held as they are now. With `inside` (Chord,
+    /// Arpeggiate) and nothing selected, only the channel's notes that start inside the pattern:
+    /// those kept past a shortened pattern's end stay as they are. A selection is taken as
+    /// given (notes past the end show in the roll, dimmed, and can be selected). Without a
+    /// target it holds none.
+    pub fn hold_originals(&mut self, target: Option<&Target>, inside: bool) {
+        self.held = target.map(|target| {
+            let inside = inside && self.selection.is_empty();
+            HeldNotes {
+                pattern: target.pattern,
+                channel: target.channel,
+                notes: self.helped_notes(target, inside),
+                inside,
+            }
         });
+        *self.preview.get_mut() = None;
     }
 
-    /// The Quantize dialog closes: the notes it held are let go.
-    pub fn drop_quantize_originals(&mut self) {
-        self.quantize_originals = None;
+    /// The notes a helper acts on: the selection, or every note of the channel; with `inside`,
+    /// only those starting inside the pattern.
+    fn helped_notes(&self, target: &Target, inside: bool) -> Vec<Note> {
+        let mut notes = self.acted_on(target);
+        if inside {
+            let end = target.end();
+            notes.retain(|note| note.start < end);
+        }
+        notes
     }
 
-    /// What quantizing by `form` would change, worked from the dialog's originals, and how
-    /// many it acts on; `None` unless the dialog is open on `target`'s pattern and channel.
-    fn quantize_change(&self, target: &Target, form: QuantizeForm) -> Option<(Change, usize)> {
+    /// The helper window closes: the notes it held are let go.
+    pub fn drop_originals(&mut self) {
+        self.held = None;
+        *self.preview.get_mut() = None;
+    }
+
+    /// The open helper window's preview by `form`, worked from its originals (or kept from the
+    /// last view while nothing it reads changed); `None` unless the window holds notes of
+    /// `target`'s pattern and channel.
+    fn previewed(&self, target: &Target, form: PreviewForm) -> Option<Arc<Previewed>> {
         let held = self
-            .quantize_originals
+            .held
             .as_ref()
             .filter(|held| (held.pattern, held.channel) == (target.pattern, target.channel))?;
+        let key = PreviewKey {
+            form,
+            pattern: target.pattern,
+            channel: target.channel,
+            selected: !self.selection.is_empty(),
+            length_bars: target.length_bars,
+            signature: target.signature,
+            ppq: target.ppq,
+            swing_tenths: target.swing_tenths,
+            notes: fingerprint(target.notes),
+        };
+        if let Some((kept, previewed)) = self.preview.borrow().as_ref() {
+            if *kept == key {
+                return Some(Arc::clone(previewed));
+            }
+        }
         // Why only the originals the pattern still holds as they were: an edit made while the
-        // dialog is open (an undo, a recorded take) may have changed or taken one out, and
-        // the edit must name only notes that are there.
+        // window is open (an undo, a recorded take) may have changed or taken one out, and
+        // the edit must name only notes that are there. Why the end again: the pattern may
+        // have been shortened meanwhile (Undo, or the main window's controls with the roll
+        // popped out), and notes now past it are hidden, which a helper leaves alone.
+        let end = target.end();
         let notes: Vec<Note> = held
             .notes
             .iter()
             .filter(|&note| target.note(key_of(note)) == Some(note))
+            .filter(|note| !held.inside || note.start < end)
             .cloned()
             .collect();
+        let of = notes.len();
+        let previewed = match form {
+            PreviewForm::Quantize(how) => {
+                let change = note_ops::quantized(target, &notes, how);
+                Previewed {
+                    selection: self.operated_selection(&change),
+                    change,
+                    of,
+                    ..Previewed::default()
+                }
+            }
+            PreviewForm::Chord(..) | PreviewForm::Arpeggiate(_) | PreviewForm::Strum(_) => {
+                let mine: Vec<Note> = target.channel_notes().cloned().collect();
+                let channel = target.channel;
+                let helped = match form {
+                    PreviewForm::Chord(chord, scale) => {
+                        notes::chord(&mine, &notes, channel, chord, scale, end)
+                    }
+                    PreviewForm::Arpeggiate(arp) => {
+                        notes::arpeggiate(&mine, &notes, channel, arp, target.ppq, end)
+                    }
+                    PreviewForm::Strum(strum) => notes::strum(
+                        &mine,
+                        &notes,
+                        channel,
+                        strum,
+                        target.ppq,
+                        target.swing_tenths,
+                        end,
+                    ),
+                    PreviewForm::Quantize(_) => unreachable!("quantized above"),
+                };
+                match helped {
+                    Ok(helped) => {
+                        let change = Change::new(target, helped.remove, helped.add);
+                        Previewed {
+                            selection: self.operated_selection(&change),
+                            change,
+                            of,
+                            chords: helped.chords,
+                            left: helped.left,
+                            merged: helped.merged,
+                            blocked: helped.blocked,
+                            short: helped.short,
+                            refused: None,
+                        }
+                    }
+                    Err(Refused::TooMany { add }) => Previewed {
+                        of,
+                        refused: Some(add),
+                        ..Previewed::default()
+                    },
+                    // Only the scale step refuses so, and it has no window.
+                    Err(Refused::PastKeyboard { .. }) => Previewed {
+                        of,
+                        ..Previewed::default()
+                    },
+                }
+            }
+        };
+        let previewed = Arc::new(previewed);
+        *self.preview.borrow_mut() = Some((key, Arc::clone(&previewed)));
+        Some(previewed)
+    }
+
+    /// Quantize's form as the notes are moved by it, on this roll's snap and `target`'s bar.
+    fn quantize_how(&self, target: &Target, form: QuantizeForm) -> Quantize {
         let bar = target.signature.bar_ticks(target.ppq);
-        let how = form.how(self.snap.unit(&self.view), bar, target.ppq);
-        Some((note_ops::quantized(target, &notes, how), notes.len()))
+        form.how(self.snap.unit(&self.view), bar, target.ppq)
     }
 
     /// What the open Quantize dialog shows: the change `form` would make, and the selection it
@@ -903,18 +1392,27 @@ impl Roll {
         target: &Target,
         form: QuantizeForm,
     ) -> Option<(Change, BTreeSet<NoteKey>)> {
-        let (change, _) = self.quantize_change(target, form)?;
-        let selection = self.operated_selection(&change);
-        Some((change, selection))
+        let previewed = self.previewed(
+            target,
+            PreviewForm::Quantize(self.quantize_how(target, form)),
+        )?;
+        Some((previewed.change.clone(), previewed.selection.clone()))
     }
 
     /// How many notes the preview of `form` merges, of how many.
     pub fn quantize_merges(&self, target: &Target, form: QuantizeForm) -> Option<QuantizeMerges> {
-        let (change, of) = self.quantize_change(target, form)?;
+        let previewed = self.previewed(
+            target,
+            PreviewForm::Quantize(self.quantize_how(target, form)),
+        )?;
         // Every note it takes out is in the pattern and every one it puts in lands on a free
         // tick and key, so the pattern ends this many notes shorter.
+        let change = &previewed.change;
         let merged = change.remove.len().saturating_sub(change.add.len());
-        Some(QuantizeMerges { merged, of })
+        Some(QuantizeMerges {
+            merged,
+            of: previewed.of,
+        })
     }
 
     /// The Quantize dialog's Apply: its preview of `form` as one edit (one undo step).
@@ -924,6 +1422,108 @@ impl Roll {
         Some(Commit {
             edit,
             selection: Some(selection),
+        })
+    }
+
+    /// The scale in-key chords stack in: the strip's Scale while one is chosen, else the
+    /// project's `key`, else none (shapes only). Why the strip's first: the shading follows it.
+    pub fn chord_scale(&self, key: Option<KeySignature>) -> Option<KeyScale> {
+        if self.scale.is_on() {
+            return Some(KeyScale {
+                root: self.scale.root.0,
+                steps: self.scale.mode.steps(),
+            });
+        }
+        key.map(|key| KeyScale {
+            root: key.root.get(),
+            steps: key.scale.steps(),
+        })
+    }
+
+    /// What the open Chord window shows: the change `form` would make in a project keyed
+    /// `key`, the selection it leaves and its line's counts. No edit is made.
+    pub fn chord_preview(
+        &self,
+        target: &Target,
+        form: ChordForm,
+        key: Option<KeySignature>,
+    ) -> Option<Arc<Previewed>> {
+        let scale = self.chord_scale(key);
+        self.previewed(
+            target,
+            PreviewForm::Chord(form.chord(scale.is_some()), scale),
+        )
+    }
+
+    /// The Chord window's Apply: its preview as one edit; none while the cap refuses it.
+    pub fn chord_commit(
+        &self,
+        target: &Target,
+        form: ChordForm,
+        key: Option<KeySignature>,
+    ) -> Option<Commit> {
+        Self::helper_commit(target, &*self.chord_preview(target, form, key)?)
+    }
+
+    /// What the open Arpeggiate window shows: the change `arp` would make, the selection it
+    /// leaves and its line's counts. No edit is made.
+    pub fn arpeggio_preview(&self, target: &Target, arp: Arpeggio) -> Option<Arc<Previewed>> {
+        self.previewed(target, PreviewForm::Arpeggiate(arp))
+    }
+
+    /// The Arpeggiate window's Apply: its preview as one edit; none while the cap refuses it.
+    pub fn arpeggio_commit(&self, target: &Target, arp: Arpeggio) -> Option<Commit> {
+        Self::helper_commit(target, &*self.arpeggio_preview(target, arp)?)
+    }
+
+    /// What the open Strum window shows: the change `strum` would make, the selection it leaves
+    /// and its line's counts. No edit is made.
+    pub fn strum_preview(&self, target: &Target, strum: Strum) -> Option<Arc<Previewed>> {
+        self.previewed(target, PreviewForm::Strum(strum))
+    }
+
+    /// The Strum window's Apply: its preview as one edit; none while the cap refuses it.
+    pub fn strum_commit(&self, target: &Target, strum: Strum) -> Option<Commit> {
+        Self::helper_commit(target, &*self.strum_preview(target, strum)?)
+    }
+
+    /// Up (or down) a scale step of `scale`, at once: the selection, or with nothing selected
+    /// the channel's notes that start inside the pattern, as one edit, with the notes it left
+    /// where they were and merged; refused with the key of the first note that would pass key 0
+    /// or 127, nothing moved.
+    pub fn scale_step_commit(
+        &self,
+        target: &Target,
+        scale: KeyScale,
+        up: bool,
+    ) -> Result<Stepped, Refused> {
+        let acted = self.helped_notes(target, self.selection.is_empty());
+        let mine: Vec<Note> = target.channel_notes().cloned().collect();
+        let helped = notes::scale_step(&mine, &acted, target.channel, scale, up, target.end())?;
+        let (left, merged) = (helped.left, helped.merged);
+        let change = Change::new(target, helped.remove, helped.add);
+        let selection = self.operated_selection(&change);
+        let commit = change.into_replace(target).map(|edit| Commit {
+            edit,
+            selection: Some(selection),
+        });
+        Ok(Stepped {
+            commit,
+            left,
+            merged,
+        })
+    }
+
+    /// A helper window's preview as one `ReplaceNotes`, never with a change of the pattern's
+    /// length (a chord or a run ends where its notes ended); none while the cap refuses it.
+    fn helper_commit(target: &Target, previewed: &Previewed) -> Option<Commit> {
+        if previewed.refused.is_some() {
+            return None;
+        }
+        let edit = previewed.change.clone().into_replace(target)?;
+        Some(Commit {
+            edit,
+            selection: Some(previewed.selection.clone()),
         })
     }
 
@@ -976,6 +1576,7 @@ impl Roll {
                     }
                 }
                 self.menu = Some(at);
+                self.menu_on_button = false;
                 None
             }
             // The second press of the double-click whose first click drew this note keeps it:
@@ -1346,6 +1947,7 @@ mod tests {
             signature: dawsome_engine::time::TimeSignature::COMMON,
             channel: ChannelId(1),
             notes,
+            swing_tenths: dawsome_engine::time::STRAIGHT_SWING,
         }
     }
 

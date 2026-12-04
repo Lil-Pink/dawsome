@@ -4,6 +4,7 @@
 
 pub mod add_words;
 pub mod arranger;
+pub mod beside_roll;
 pub mod browser;
 pub mod browser_model;
 pub mod callout;
@@ -45,6 +46,7 @@ pub mod picker;
 pub mod playlist;
 pub mod playlist_layout;
 pub mod pop_out;
+pub mod presets;
 pub mod rack;
 pub mod rack_rows;
 pub mod roll;

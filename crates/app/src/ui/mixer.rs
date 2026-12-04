@@ -40,7 +40,7 @@ use crate::ui::mixer_layout::{
 use crate::ui::mixer_state::{
     effect_values, fader_text, is_choice, is_plugin, knob_counts, pan_text, percent_text, Menu,
     MixerMessage, MixerState, ADD_MENU, EFFECT_MENU, PLUGIN_EFFECT_ROW, PLUGIN_KNOBS,
-    PLUGIN_PARAMS_ROW,
+    PLUGIN_PARAMS_ROW, PLUGIN_PRESETS_ROW,
 };
 use crate::ui::panels::Panel;
 use crate::ui::pop_out;
@@ -1039,7 +1039,7 @@ fn menu_rows(menu: Menu, registry: &Registry, project: &Project) -> Vec<&'static
         Menu::Effect { effect } => {
             let mut rows = EFFECT_MENU.to_vec();
             if is_plugin(project, effect) {
-                rows.push(PLUGIN_PARAMS_ROW);
+                rows.extend([PLUGIN_PARAMS_ROW, PLUGIN_PRESETS_ROW]);
             }
             rows
         }
@@ -1211,7 +1211,7 @@ mod tests {
         for words in added
             .into_iter()
             .chain(EFFECT_MENU)
-            .chain([PLUGIN_PARAMS_ROW])
+            .chain([PLUGIN_PARAMS_ROW, PLUGIN_PRESETS_ROW])
         {
             let needed = text_width(words, size::BODY) + 2.0 * 10.0;
             println!("{words}: {needed} px");

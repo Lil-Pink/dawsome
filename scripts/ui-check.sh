@@ -273,6 +273,12 @@
 #    crates/app/src/ui/param_window.rs). Then, when Surge XT's VST3 is fetched, its 775 rows from
 #    --open-params channel:1 with --scroll end, a temp HOME: the list's last rows are built at its
 #    foot, the scroller's thumb there.
+# 18b. The parameter window's Presets page (tests/scripts/presets_page.sh): on the test plugin's
+#    presets copy with p47_sine.json, Basses/Low loaded and marked, "mess" and "zzz" filtered and
+#    Later loaded while stopped, each page dump (--dump-presets) the one gen_p47_expected.py
+#    writes; the marked page's layout checked by layout_bounds.py at its first size, its least
+#    (420 x 240) and 200 %, and the same byte for byte in Slate; a plugin with no presets says
+#    so; Surge XT's list with Leads/µcomputer marked, and filtered, when it is fetched.
 # 19. A file dropped on the app's window from another X11 client (crates/app/tests/desktop_drop.rs:
 #    the app on the X display, XWayland on a Wayland desktop, the test the XDND source, the pointer
 #    never moved): the pointer the app asks of the X server when the drop comes is the one the X
@@ -285,8 +291,8 @@
 #    crates/app/src/ui/sample_editor.rs and ui/sample_view.rs). Twice, with the renderer the
 #    toolkit picks and with the software renderer forced.
 # 20c. The sample editor after Find hits (p42_drums_50 and _90: two slice markers placed by hand,
-#    the found ones hollow and dimmer, probe::sample_editor's e3) and at its least size, the
-#    sensitivity slider on a row of its own, its layout checked: nothing cut.
+#    the found ones hollow and dimmer, probe::sample_editor's e3) and at its least size, its
+#    rows broken only between their groups, its layout checked: nothing cut.
 # 20b. The sample editor with six slice markers (p41_at_markers_plain, --open-sample-editor
 #    channel:1) in each theme: each layout dumped and checked by layout_bounds.py and the same
 #    byte for byte as Graphite's; in Graphite each marker's handle (a disc in the accent on the
@@ -325,6 +331,9 @@
 #    pinned (at a fractional scale a probed pixel is not stable across desktops); the shot is
 #    kept to look at. Its windows carry the class dawsome-test-4k: a desktop rule that sends
 #    dawsome-test windows to another screen would otherwise move them off that monitor.
+# Before any stage, one F1 window played for 3 s with --stats: when it drew 1 frame or fewer the
+# script stops at once, saying the test window is not being drawn (the screen the dawsome-test
+# window rule sends it to covered by another window); without a frame count it warns and goes on.
 # Every run gets per-user folders of its own under the output dir, so nothing reads or writes
 # the user's settings, caches or data, and its window the application id dawsome-test
 # (DAWSOME_APP_ID), so a window rule of the desktop can tell it from the app's. Every run whose
@@ -342,6 +351,22 @@ export XDG_CONFIG_HOME="$out_dir/xdg/config" XDG_CACHE_HOME="$out_dir/xdg/cache"
 export DAWSOME_APP_ID=dawsome-test
 rm -rf -- "$XDG_CONFIG_HOME"
 mkdir -p -- "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME"
+
+# First, whether a test window is drawn at all: F1 playing for 3 s (its playhead asks for about
+# 30 frames a second) and the frames the app's --stats counts. Why: a window on a screen
+# another window covers still gets its updates but the desktop draws it about once (2026-12-01:
+# "108 updates (35.1/s), 1 frames drawn (0.3/s) in 3.1 s"; the same run under X11 drew 91),
+# and every later stage then timed out or probed a stale picture with no word of why.
+stats="$(cargo run -q -p dawsome-app -- --theme graphite \
+    --load tests/fixtures/f1_four_on_floor.json --window-size 640x400 --null-output --play \
+    --quit-after 3000 --stats)"
+frames="$(printf '%s\n' "$stats" | sed -n 's/^window: .*, \([0-9][0-9]*\) frames drawn .*/\1/p')"
+if [ -z "$frames" ]; then
+    echo "ui-check: warning: the app's --stats gave no frame count; not checked whether the test window is drawn" >&2
+elif [ "$frames" -le 1 ]; then
+    echo "ui-check: the test window is not being drawn (is the screen the dawsome-test window rule sends it to covered by another window?)" >&2
+    exit 1
+fi
 
 shot="$out_dir/f1.png"
 rm -f -- "$shot"
@@ -558,6 +583,104 @@ cargo run -q -p dawsome-app -- --theme graphite \
 DAWSOME_UI_SHOT="$roll" cargo test -q -p dawsome-app -- --ignored --exact \
     probe::tests::p3_screenshot_shows_the_piano_roll --nocapture
 scripts/python.sh -I -B tests/scripts/layout_bounds.py "$dump"
+
+# The piano roll's Chord window (--chord-window) on p46_chord_shot (C major, single notes, the
+# whole channel acted on): its layout dumped in Slate and Graphite, checked by layout_bounds.py,
+# the same byte for byte in both, holding the window's title and its line ("3 chords."); the
+# pictures kept to look at (the in-key triads previewed, the notes as they were faint).
+for theme in slate graphite; do
+    shot="$out_dir/p46_chord_$theme.png"
+    dump="$out_dir/p46_chord_$theme.json"
+    rm -f -- "$shot" "$dump"
+    cargo run -q -p dawsome-app -- --theme "$theme" \
+        --load tests/fixtures/p46_chord_shot.json --panels piano-roll --chord-window \
+        --window-size 1000x560 --screenshot "$shot" --screenshot-after 900 --quit-after 4000 \
+        --dump-layout "$dump"
+    scripts/python.sh -I -B tests/scripts/layout_bounds.py "$dump"
+    for words in '"Chord"' '"3 chords."' '"Apply"'; do
+        if [ "$(grep -c -F -- "$words" "$dump")" -eq 0 ]; then
+            echo "ui-check: the Chord window's dump lacks $words" >&2
+            exit 1
+        fi
+    done
+done
+if ! cmp -s -- "$out_dir/p46_chord_slate.json" "$out_dir/p46_chord_graphite.json"; then
+    echo "ui-check: the Chord window's layout differs between Slate and Graphite" >&2
+    exit 1
+fi
+
+# The helper windows beside the roll: the Arpeggiate window (--arpeggiate-window) on
+# p46_arp_shot (a C major chord a bar long, Up in sixteenths previewed), the Strum window
+# (--strum-window) on p46_strum_shot (two chords, Low to high previewed) and the Chord window on
+# p46_chord_shot, in Slate at 1000 x 560 (the window at the roll's right under its strip) and in
+# the roll's own window at its least, 608 x 224 (its place kept that size in a settings file read
+# and not written; the window centred there): each layout dumped and checked by
+# layout_bounds.py, holding the window's title, its line and Apply; the pictures kept to look at.
+helper_config="$out_dir/xdg/config-roll-helpers"
+rm -rf -- "$helper_config"
+mkdir -p -- "$helper_config/dawsome"
+printf '{"panel_windows":{"piano-roll":{"width":608.0,"height":224.0}}}\n' \
+    > "$helper_config/dawsome/settings.json"
+for helper in "arpeggiate p46_arp_shot Arpeggiate 1_chord" \
+    "strum p46_strum_shot Strum 2_chords" \
+    "chord p46_chord_shot Chord 3_chords."; do
+    read -r flag project title line <<<"$helper"
+    for size in main least; do
+        shot="$out_dir/p46_${flag}_$size.png"
+        dump="$out_dir/p46_${flag}_$size.json"
+        rm -f -- "$shot" "$dump"
+        if [ "$size" = main ]; then
+            cargo run -q -p dawsome-app -- --theme slate --load "tests/fixtures/$project.json" \
+                --panels piano-roll "--$flag-window" --window-size 1000x560 \
+                --screenshot "$shot" --screenshot-after 900 --quit-after 4000 \
+                --dump-layout "$dump"
+        else
+            XDG_CONFIG_HOME="$helper_config" cargo run -q -p dawsome-app -- --theme slate \
+                --load "tests/fixtures/$project.json" --pop-out piano-roll "--$flag-window" \
+                --screenshot "$shot" --screenshot-window piano-roll --screenshot-after 1500 \
+                --quit-after 4000 --dump-layout "$dump"
+        fi
+        scripts/python.sh -I -B tests/scripts/layout_bounds.py "$dump"
+        for words in "\"$title\"" "\"${line//_/ }\"" '"Apply"'; do
+            if [ "$(grep -c -F -- "$words" "$dump")" -eq 0 ]; then
+                echo "ui-check: the $title window's $size dump lacks $words" >&2
+                exit 1
+            fi
+        done
+    done
+done
+
+# The piano roll's notes menu (--notes-menu, under the strip's Notes button) on p46_chord_shot
+# (C major, so the scale steps act), its 12 rows from Quantize… (Cut, Copy, Paste, Duplicate and
+# Delete are the right press's menu's alone): at 1000 x 560 and in the roll's own window at its
+# least, 608 x 224, where its rows scroll; each layout dumped and checked by layout_bounds.py,
+# holding the first, the new and the last rows' words and not Cut; pictures kept.
+for size in main least; do
+    shot="$out_dir/p46_notes_menu_$size.png"
+    dump="$out_dir/p46_notes_menu_$size.json"
+    rm -f -- "$shot" "$dump"
+    if [ "$size" = main ]; then
+        cargo run -q -p dawsome-app -- --theme slate --load tests/fixtures/p46_chord_shot.json \
+            --panels piano-roll --notes-menu --window-size 1000x560 \
+            --screenshot "$shot" --screenshot-after 900 --quit-after 4000 --dump-layout "$dump"
+    else
+        XDG_CONFIG_HOME="$helper_config" cargo run -q -p dawsome-app -- --theme slate \
+            --load tests/fixtures/p46_chord_shot.json --pop-out piano-roll --notes-menu \
+            --screenshot "$shot" --screenshot-window piano-roll --screenshot-after 1500 \
+            --quit-after 4000 --dump-layout "$dump"
+    fi
+    scripts/python.sh -I -B tests/scripts/layout_bounds.py "$dump"
+    for words in '"Quantize…"' '"Up a scale step"' '"Down a scale step"' '"Humanize"'; do
+        if [ "$(grep -c -F -- "$words" "$dump")" -eq 0 ]; then
+            echo "ui-check: the notes menu's $size dump lacks $words" >&2
+            exit 1
+        fi
+    done
+    if [ "$(grep -c -F -- '"Cut"' "$dump")" -ne 0 ]; then
+        echo "ui-check: the notes menu's $size dump holds Cut, the right press's alone" >&2
+        exit 1
+    fi
+done
 
 for case in "length" "scale minor-pentatonic"; do
     fold="${case%% *}"
@@ -1453,6 +1576,9 @@ PY
 else
     echo "ui-check: Surge XT's VST3 is not fetched (scripts/fetch-surge.sh --vst3): its parameter window is skipped"
 fi
+# 18b: the Presets page.
+tests/scripts/presets_page.sh "$out_dir/presets-page"
+no_test_window_left "the Presets page"
 # 20: the sample editor on p30_fades_stereo's sampler, frames 2..6 selected, with the renderer
 # the toolkit picks and with the software renderer forced.
 for backend in picked tiny-skia; do
@@ -1482,8 +1608,8 @@ done
 # 20b: the sample editor with six slice markers (p41_at_markers_plain), in each theme, its layout
 # dumped and checked by layout_bounds.py and the same byte for byte in every theme; the
 # markers' handles and dashed lines probed in Graphite; then at its least size, 560x320
-# (--sample-editor-size), its layout checked: the marker row's count, Clear slice markers and
-# every row above it whole.
+# (--sample-editor-size), its layout checked: every row's buttons whole, Save as new file… and
+# Close on a line of their own.
 for theme in graphite slate gilt garnet fjord; do
     shot="$out_dir/se2_slice_markers_$theme.png"
     dump="$out_dir/se2_slice_markers_$theme.json"
@@ -1516,7 +1642,7 @@ no_test_window_left "the sample editor at its least size"
 # 20c: the sample editor after Find hits: gen_p42's drums with two slice markers placed by hand
 # and those found at 50 and at 90 (p42_drums_50/90.json), in Graphite: the hand's handles discs in
 # the accent, the found ones hollow rings in the dimmed accent (probe::sample_editor's e3); its
-# layout checked; then at the least size, where the sensitivity slider takes a row of its own,
+# layout checked; then at the least size, where the Slices row breaks before Slice to keys,
 # its layout checked: nothing cut.
 for case in 50 90; do
     shot="$out_dir/se3_found_hits_$case.png"
@@ -1543,9 +1669,9 @@ cargo run -q -p dawsome-app -- --theme graphite \
 scripts/python.sh -I -B tests/scripts/layout_bounds.py "$dump"
 no_test_window_left "the sample editor's found hits at its least size"
 # 20d: the sample editor on a sampler playing its slices from keys (gen_p43's p43_keys), whose
-# marker row holds Slice to keys and Play to end, at its first size (900x440) and its least
-# (560x320), in Graphite and Slate: each layout checked (nothing cut, the row wrapping onto a row
-# of its own where it must) and the same byte for byte in both themes.
+# Slices row holds Slice to keys and Play to end, at its first size (900x440) and its least
+# (560x320), in Graphite and Slate: each layout checked (nothing cut, a row breaking only between
+# its groups where it must) and the same byte for byte in both themes.
 for size in 900x440 560x320; do
     for theme in graphite slate; do
         shot="$out_dir/se4_keyed_slices_${size}_$theme.png"
