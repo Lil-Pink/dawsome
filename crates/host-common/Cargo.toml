@@ -11,7 +11,7 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 # The per-user cache folder the catalogue is kept in: XDG on Linux, AppData on Windows.
-dirs = "6"
+dirs = "7"
 
 [target.'cfg(unix)'.dependencies]
 # A scan child's process group, and keeping a scan child from dumping core.
@@ -27,7 +27,7 @@ x11rb = { version = "0.14", features = ["xinput"] }
 # crashing scan child from showing an error dialog, and plugin windows (a top-level Win32 window of
 # ours, and the keyboard hook and key state that pass a plugin window's keys to the typing
 # keyboard). 0.61 is the line the toolkit and the file dialogs already pull in on Windows.
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Security",
@@ -43,4 +43,4 @@ windows-sys = { version = "0.61", features = [
 
 [target.'cfg(windows)'.dev-dependencies]
 # The catalogue's tests set folders' modification times, which takes a folder handle.
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.101", features = ["Win32_Storage_FileSystem"] }

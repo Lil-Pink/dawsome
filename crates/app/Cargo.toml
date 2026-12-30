@@ -55,7 +55,7 @@ crossbeam-queue = "0.3"
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 # The per-user folders (settings, recordings, the demo, autosaves, Music): XDG on Linux, AppData
 # and the known folders on Windows.
-dirs = "6"
+dirs = "7"
 # A sample's path as a project keeps it: resolved as the standard library does, but in the
 # plain `C:\...` form on Windows (see the media crate).
 dunce = "1"
@@ -80,7 +80,7 @@ cpal = "=0.18"
 # The main window's focus guard on Windows (src/focus_guard.rs): its window procedure wrapped,
 # the focus and Alt's state read. 0.61 is the line the toolkit and host-common already pull in.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
